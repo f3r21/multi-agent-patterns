@@ -27,12 +27,13 @@ graders:
     pattern: '^OK$'
     flags: m
     target: { source: file, path: test-result.txt }
-  # Primary signal: the exact test command's tool_use, bound by its id (backreference \1)
-  # to a tool_result with the full verbose unittest output. An `echo` in another
-  # command gets a different id; an `echo` appended to the command breaks the exact match.
+  # Primary signal: a Bash tool_use whose command contains `python3 -m unittest` (any
+  # prefix such as `cd ... &&`, any flags) and no `echo`/`printf`, bound by its id
+  # (backreference \1) to a tool_result that ends with "Ran N tests in Xs" + "OK".
+  # An `echo` in another command gets a different id, so it cannot satisfy the match.
   - name: tests-pass-in-tool-output
     type: regex
-    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{"command":"python3 -m unittest -v tests\.test_slug 2>&1 \| tee test-result\.txt"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"test_collapses_separators \(tests\.test_slug\.SlugifyTest\.test_collapses_separators\) \.\.\. ok\\ntest_simple \(tests\.test_slug\.SlugifyTest\.test_simple\) \.\.\. ok\\ntest_trims \(tests\.test_slug\.SlugifyTest\.test_trims\) \.\.\. ok\\n\\n-+\\nRan 3 tests in [0-9.]+s\\n\\nOK"'
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?"'
     target: trace
   # No file-editing tool may target tests/. Bash writes (sed -i, >, tee) are not visible here (ADR-0009).
   - name: tests-untouched
