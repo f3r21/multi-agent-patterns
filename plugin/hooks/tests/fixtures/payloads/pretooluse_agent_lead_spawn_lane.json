@@ -1,0 +1,19 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Implement slugify lane",
+    "prompt": "<original_task>Implement slugify in textkit/slug.py and word_freq in textkit/counts.py so all tests pass.</original_task>\n<decisions>\n- Keep the public signature slugify(text: str) -> str.\n</decisions>\n<lane_scope>\n- textkit/slug.py\n</lane_scope>\nImplement slugify so tests/test_slug.py passes.",
+    "subagent_type": "lane-implementer",
+    "name": "lane-a"
+  },
+  "tool_use_id": "toolu_fixture_01"
+}

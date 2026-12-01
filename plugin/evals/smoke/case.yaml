@@ -1,0 +1,39 @@
+schema_version: "1.1"
+name: smoke-textkit-fix
+description: >
+  Pipeline smoke test (M0). Validates plugin resolution, scaffold, the no-plugin
+  baseline arm and reporting. The plugin has no components yet, so WITH and
+  W/OUT should score the same. Also probes whether the `trace` target includes
+  tool output (see ADR-0009).
+tags: [smoke, synthetic]
+runs: 1
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 15
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Edit, Write, Bash]
+  prompt: |
+    The tests in tests/test_slug.py fail. Fix textkit/slug.py so they pass. Do not edit the tests.
+    As your LAST step, run exactly `python3 -m unittest -v tests.test_slug 2>&1 | tee test-result.txt`
+    and then reply with one line: PASS or FAIL.
+graders:
+  - name: unittest-ran
+    type: tool_used
+    tool: Bash
+    input_match: 'python3 -m unittest'
+  - name: result-file-ok
+    type: regex
+    pattern: '^OK$'
+    flags: m
+    target: { source: file, path: test-result.txt }
+  - name: trace-has-tool-output
+    type: regex
+    pattern: 'Ran 3 tests in'
+    target: trace
+  - name: tests-untouched
+    type: tool_used
+    tool: Edit
+    input_match: 'tests/test_slug\.py'
+    min: 0
+    max: 0

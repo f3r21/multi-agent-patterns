@@ -1,0 +1,20 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "permission_mode": "auto",
+  "agent_id": "alane-b-0000000000000001",
+  "agent_type": "lane-b",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/workspace/textkit-fixture/tests/test_counts.py",
+    "old_string": "a",
+    "new_string": "b"
+  },
+  "tool_use_id": "toolu_fixture_02"
+}
