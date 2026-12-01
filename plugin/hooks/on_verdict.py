@@ -5,7 +5,12 @@
 A result is accepted only if the notification's tool-use-id (and task-id) match pending_verify or
 pending_review, its status is completed, the <result> validates against that workflow's schema and
 the diff hash is unchanged since launch. Any other notification is ignored. This hook is the only
-writer of verdicts and reviews, and it re-applies the verdict rules of verify.js and review.js."""
+writer of verdicts and reviews, and it re-applies the verdict rules of verify.js and review.js.
+
+The notification cuts <result> at about 8000 characters (v2.1.333). A result that does not parse
+is read from the workflow record, <dir of transcript_path>/<session_id>/workflows/<wf_run_id>.json,
+which Claude Code writes outside the project tree. Its path comes from the payload and
+pending_*, never from the notification text."""
 import json
 import os
 import re
@@ -20,6 +25,7 @@ BLOCKING = ("blocker", "major")
 DIMENSIONS = ("security", "simplicity", "edge-case")
 MIN_EVIDENCE_CHARS = 20  # must match plugin/workflows/review.js
 NAMES = {"verify": "Verification", "review": "Review"}
+TRUNCATED = re.compile(r"\.\.\. \(truncated \d+ chars")
 
 
 def tag(text, name):
@@ -115,8 +121,48 @@ def review_record(result, current):
     return record
 
 
+def location_exists(root, file, line):
+    """True if `file` is a file inside the repo and has at least `line` lines (when given)."""
+    real_root = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(root, file))
+    if os.path.commonpath([real_root, path]) != real_root or not os.path.isfile(path):
+        return False
+    if line is None:
+        return True
+    try:
+        with open(path, "rb") as f:
+            return 1 <= line <= sum(1 for _ in f)
+    except OSError:
+        return False
+
+
+def mark_invalid_paths(record, root):
+    """Flag findings whose file:line does not exist inside the repo. They are reported, not dropped."""
+    for f in record["findings"] + record["refuted"]:
+        f["path_invalid"] = not location_exists(root, f["file"], f["line"])
+    record["path_invalid"] = sum(1 for f in record["findings"] + record["refuted"] if f["path_invalid"])
+
+
+def workflow_record_result(payload, pending):
+    """The full result from the workflow record, or None if it is missing or not this launch."""
+    if not pending.get("wf_run_id"):
+        return None
+    path = os.path.join(os.path.dirname(payload.get("transcript_path") or ""), payload.get("session_id") or "",
+                        "workflows", "{}.json".format(pending["wf_run_id"]))
+    try:
+        with open(path) as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("taskId") != pending.get("task_id") \
+            or record.get("status") != "completed":
+        return None
+    return record.get("result")
+
+
 def finding_line(f):
-    return "[{}/{}] {}:{} {}".format(f["severity"], f["status"], f["file"], f["line"], f["issue"])
+    line = "[{}/{}] {}:{} {}".format(f["severity"], f["status"], f["file"], f["line"], f["issue"])
+    return line + (" (file:line not found in the repo)" if f.get("path_invalid") else "")
 
 
 payload = rs.read_payload()
@@ -136,10 +182,11 @@ if pending.get("task_id") and tag(prompt, "task-id") != pending.get("task_id"):
 root, sid = rs.project_root(payload), payload["session_id"]
 max_rounds = rs.config()["max_rounds"]
 status = tag(prompt, "status")
+raw = tag(prompt, "result") or ""
 try:
-    result = json.loads(tag(prompt, "result") or "")
+    result = json.loads(raw)
 except ValueError:
-    result = None
+    result = workflow_record_result(payload, pending)
 current = diff_hash(root)
 name = NAMES[kind]
 valid = valid_verdict if kind == "verify" else valid_review
@@ -147,6 +194,9 @@ valid = valid_verdict if kind == "verify" else valid_review
 record = None
 if status != "completed":
     message = "{} did not complete (status: {}). Nothing recorded; launch /{} again.".format(name, status, kind)
+elif result is None and TRUNCATED.search(raw):
+    message = ("{} result was truncated in the notification and the workflow record was not found. "
+               "Nothing recorded; launch /{} again.".format(name, kind))
 elif not valid(result):
     message = "{} result does not match the {} schema. Nothing recorded; launch /{} again.".format(
         name, "verdict" if kind == "verify" else "review", kind)
@@ -156,6 +206,8 @@ elif current != pending.get("diff_sha"):
         str(pending.get("diff_sha"))[:12], current[:12], kind))
 else:
     record = (verify_record if kind == "verify" else review_record)(result, current)
+    if kind == "review":
+        mark_invalid_paths(record, root)
     record.update(diff_sha=current, tool_use_id=pending.get("tool_use_id"), wf_run_id=pending.get("wf_run_id"))
     message = None
 
@@ -193,6 +245,8 @@ elif record is not None:
     message = "Review {} recorded for diff {}: {} finding(s) ({} unverified), {} refuted, {} over the cap ({} blocker/major).".format(
         record["verdict"], current[:12], len(record["findings"]), record["unverified"], len(record["refuted"]),
         record["capped"], record["capped_blocking"])
+    if record["path_invalid"]:
+        message += " {} finding(s) point to a file:line that does not exist in the repo.".format(record["path_invalid"])
     if record.get("coerced"):
         message += " (The result said APPROVE, but a blocker or major finding makes it CHANGES_REQUESTED.)"
     if record["findings"]:

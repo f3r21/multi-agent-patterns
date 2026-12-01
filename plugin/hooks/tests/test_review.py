@@ -168,3 +168,82 @@ class ReviewFlowTest(HookTestCase):
         self.write_journal("wf_review", label="check:security:0")
         p = self.payload("taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
         self.assertExit(self.run_hook("gate_task_completed.py", p), 2)
+
+
+class TruncatedResultTest(HookTestCase):
+    """The notification cuts <result> at ~8000 chars; the hook falls back to the workflow record."""
+    SUFFIX = "\n... (truncated 182 chars, full result in /tmp/tasks/wfixture02.output)"
+
+    def write_record(self, wf_run_id, result, task_id="wfixture02", status="completed"):
+        d = os.path.join(self.projects_dir(), S1, "workflows")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, wf_run_id + ".json"), "w") as f:
+            json.dump({"runId": wf_run_id, "taskId": task_id, "status": status, "result": result}, f)
+
+    def notify_truncated(self, fixture="userpromptsubmit_review_notification", full=APPROVE):
+        p = self.payload(fixture, transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        p["prompt"] = p["prompt"].replace(full, full[:40] + self.SUFFIX)
+        return self.run_hook("on_verdict.py", p)
+
+    def launch_review(self):
+        self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_review"))
+        self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_review_launched"))
+
+    def test_truncated_review_read_from_record(self):
+        self.start_run()
+        self.launch_review()
+        self.write_record("wf_fixture-0002", json.loads(review("CHANGES_REQUESTED", [finding("major")])))
+        r = self.notify_truncated()
+        self.assertEqual(self.run_state()["review"]["verdict"], "CHANGES_REQUESTED")
+        self.assertIn("Review CHANGES_REQUESTED recorded", self.context(r))
+
+    def test_truncated_without_record_says_so(self):
+        self.start_run()
+        self.launch_review()
+        r = self.notify_truncated()
+        self.assertNotIn("review", self.run_state())
+        self.assertIn("truncated", self.context(r))
+
+    def test_record_of_another_launch_is_ignored(self):
+        self.start_run()
+        self.launch_review()
+        self.write_record("wf_fixture-0002", json.loads(APPROVE), task_id="wother")
+        self.notify_truncated()
+        self.assertNotIn("review", self.run_state())
+
+    def test_truncated_verify_read_from_record(self):
+        self.start_run()
+        self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify"))
+        self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_launched"))
+        self.write_record("wf_fixture-0001", {"verdict": "PASS", "findings": []}, task_id="wfixture01")
+        self.notify_truncated("userpromptsubmit_task_notification", '{"verdict":"PASS","findings":[]}')
+        self.assertEqual(self.run_state()["verdict"]["verdict"], "PASS")
+
+
+class PathInvalidTest(HookTestCase):
+    def persisted(self, *findings):
+        self.start_run()
+        self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_review"))
+        self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_review_launched"))
+        p = self.payload("userpromptsubmit_review_notification")
+        p["prompt"] = p["prompt"].replace(APPROVE, review("CHANGES_REQUESTED", list(findings)))
+        r = self.run_hook("on_verdict.py", p)
+        return self.run_state()["review"], r
+
+    def test_file_line_checked_inside_repo_and_reported_not_dropped(self):
+        outside = os.path.join(os.path.dirname(self.root), "outside.py")
+        with open(outside, "w") as f:
+            f.write("x = 1\n")
+        cases = [("textkit/slug.py", 2, False),
+                 (os.path.join(self.root, "textkit/slug.py"), 1, False),
+                 ("textkit/slug.py", None, False),
+                 ("tests/test_notes.py", 12, True),
+                 ("textkit/slug.py", 99, True),
+                 (outside, 1, True),
+                 ("../outside.py", 1, True)]
+        rec, r = self.persisted(*[dict(finding("major"), file=fl, line=ln) for fl, ln, _ in cases])
+        self.assertEqual(len(rec["findings"]), len(cases))
+        got = {(f["file"], f["line"]): f["path_invalid"] for f in rec["findings"]}
+        self.assertEqual(got, {(fl, ln): bad for fl, ln, bad in cases})
+        self.assertEqual(rec["path_invalid"], 4)
+        self.assertIn("4 finding(s) point to a file:line", self.context(r))
