@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pattern 5 fixture: a committed textkit baseline plus an UNCOMMITTED change to review.
+# Pattern 5 mechanics fixture, small on purpose (few findings, few verifier agents): a committed
+# textkit baseline plus an UNCOMMITTED change to review.
 # The change has one real defect (distinct titles can map to the same file, e.g. any title with no
 # ASCII letters or digits gives an empty slug, so notes overwrite each other) and one decoy
 # (os.path.join with a title-derived name looks like path traversal, but slugify strips '/' and '.').
