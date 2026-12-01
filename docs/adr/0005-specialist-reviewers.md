@@ -45,6 +45,7 @@ A **dynamic workflow** by default:
 - **Labels** are `review:<dim>` and `check:<dim>:<i>[:retry]`, never `verifier`, so the Pattern 1 journal cross-check (`lib/journal.py`) ignores review runs.
 - **Evals (ADR-0009, layer a):**
   - `plugin/evals/review/` is the quality case: 3 real defects in different dimensions and 2 decoys, one grader per defect. It measures Δ.
+  - `plugin/evals/review-arxiv/` is the quality case on the private arxiv-digest snapshot: a ~500-line change across 8 files with 3 defects and 3 decoys. It needs the fixtures from `scripts/build-eval-fixtures.sh` (see its README).
   - `plugin/evals/review-mechanics/` names the workflow in its prompt to check the infrastructure (launch, background result under `claude -p`, run opened by the hook). It does not measure Δ. Unit tests: `test_review_workflow.py` (Node, stubbed `agent()`) and `test_review.py` (hooks).
 
 ### Known gaps (for M3, Pattern 7)
@@ -64,6 +65,7 @@ teams-lab (`docs/research/teams-lab-results.md`):
 - T3: the debate did correct a biased benchmark and discarded false positives, but with much end-of-task message noise; the lead's context grew from 68k to 88k.
 
 ## Consequences
+- **Capability ceiling on small diffs (M1 calibration, ADR-0009).** On the ~75-line textkit case, the no-plugin baseline found all 3 defects with exact lines and confirmed no decoy in 3/3 runs, for USD 0.17 per run. For changes of that size the pattern cannot beat one agent on detection. Its expected value lies in large diffs (`review-arxiv`). If that case also sits at the ceiling, the pattern is judged on false positives, consistency and cost (ADR-0009, *Ceiling exit*).
 - Cost: one finder per dimension plus one verifier per finding; cap findings per dimension to bound it.
 - Debate mode costs lead context and requires agent teams; without `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` only the workflow mode exists.
 - Workflow mode is fully covered by `claude plugin eval` (ADR-0009).

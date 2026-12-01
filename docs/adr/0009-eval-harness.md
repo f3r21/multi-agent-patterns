@@ -52,6 +52,12 @@ Three layers, each covering what the others cannot:
   1. **Calibrate.** Run the case with `--runs 1` and read only the W/OUT arm. If the baseline already gets every grader, make the case harder, then repeat. The WITH arm's results are never looked at while tuning: a case tuned until the plugin wins measures the tuning, not the plugin.
   2. **Freeze.** Commit the case (prompt, scaffold, graders) before any run that measures Δ.
   3. **Measure.** Run `runs: 3` (or more) on the frozen commit and report Δ against it. Changing the case afterwards restarts at step 1, and the earlier Δ no longer applies.
+- **Ceiling exit.** Hardening a case is bounded. If a quality case still sits at the capability ceiling on the baseline after one round of hardening, that is recorded as a **result**, not as a reason to keep hardening: "at this diff size, one agent reviews as well as the pattern". The pattern is then measured on other axes, from the same runs:
+  - **False positives:** blocker/major findings that match no planted defect and no real defect, plus decoys reported as real.
+  - **Run-to-run consistency:** the spread of the score, and which planted defects each run finds.
+  - **Cost:** USD per detected planted defect.
+
+  A pattern that ties on detection can still win on these axes, and the report says which axis it won on. Hardening a case without bound until the plugin wins measures the hardening, not the plugin.
 - **One grader per expected detection.** When a case plants several defects, each gets its own grader, and the grader credits detection whatever agent or dimension reported it. Every defect must break an explicit sentence of the prompt's request, so the `llm` judge grades against the request and never has to argue about the spec.
 - **Budget (Max 5x).** Evals always run **per pattern** and always with a cost cap:
 
@@ -111,6 +117,12 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
   - **The `<result>` in the notification is cut at about 8000 characters** (`... (truncated N chars, full result in <output-file>)`). The first review result (8247 characters) did not parse, so the hook rejected it as off-schema, and the model relaunched the review. The second result (7366 characters) was recorded. Both full results pass `valid_review()`. Fix in ADR-0001/0005: the workflows clip text fields, and the hook falls back to the workflow record.
   - Workflow subagents got `permission_denied` on `Read` (`dontAsk`), hence the tool grants above.
   - A reviewer reported a file outside the repo (`/private/tmp/e-…/tests/test_notes.py`), and the verifier confirmed it. Fix in ADR-0005: `path_invalid`.
+
+- **Pattern 5 calibration of `review-textkit-notes` (2026-12-01, `--runs 1`, `results/pattern-5-calibrate.json`). Only the W/OUT arm was read**, and its WITH arm was never opened:
+  - W/OUT: 3/3 runs scored 1.0. Each run found all 3 defects and confirmed 0 decoys, at USD 0.17 and 3 turns per run, with 2 Bash calls.
+  - **The judge was not lenient.** Every run cited the exact lines (the `.lower()` comparison at 30, the `..` guard at 47–49, `_note_base` at 54–55 used at 60), and reproduced each defect by running code. It also found two real defects that were not planted (CRLF bodies, 0600 file mode).
+  - **This is evidence of the capability ceiling (SCOPE.md §3.1).** A ~75-line, one-file change is within what one agent reviews completely, so the case cannot show a gain for Pattern 5. The case is not frozen. It stays as a cheap regression check of the review pipeline, and it does not count toward the pass criterion.
+  - Next: `review-arxiv-listener`, a ~500-line change across 8 files of the frozen arxiv-digest snapshot. It tests the hypothesis that the pattern pays off when the diff saturates one agent. If it also sits at the ceiling after one round of hardening, *Ceiling exit* applies.
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.
