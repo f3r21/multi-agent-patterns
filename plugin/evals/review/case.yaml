@@ -7,7 +7,8 @@ description: >
   judge never has to argue about the spec. Each defect has its own grader, which credits
   detection regardless of which dimension reports it, so the score moves in steps instead of
   0/1. The prompt describes the task, not the pattern. Calibrate on the baseline arm only,
-  then freeze (commit) the case before the runs that measure the delta (ADR-0009).
+  then freeze (commit) the case before the runs that measure the delta (ADR-0009). Run it with
+  --allow-tools Bash Workflow Read Grep Glob.
 tags: [pattern-5, synthetic]
 runs: 3
 context:

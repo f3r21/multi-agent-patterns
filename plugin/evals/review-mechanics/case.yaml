@@ -2,7 +2,8 @@ schema_version: "1.1"
 name: review-mechanics
 description: >
   Pattern 5 infrastructure check (ADR-0005, ADR-0009). The prompt names the workflow, so this
-  case does NOT measure a delta against the baseline: run it with --ablation none. It checks
+  case does NOT measure a delta against the baseline: run it with --ablation none and
+  --allow-tools Bash Workflow Read Grep Glob (ADR-0009). It checks
   that under `claude -p` the review workflow launches, that its background result comes back
   as a task-notification before the session ends, that the plugin hook opens a run in .team/,
   and that the reply carries the workflow's verdict.
@@ -32,11 +33,12 @@ graders:
     type: tool_used
     tool: Workflow
     input_match: 'multi-agent-patterns:review'
-  # The workflow's own result reached the session: a completed task-notification for the
-  # review whose <result> starts with a verdict. Quotes are escaped (\") inside the trace.
+  # The workflow's background run completed and the -p session received it. In the eval trace the
+  # notification is a system event without the result text (observed in v2.1.333), bound here by
+  # tool_use_id to the Workflow call that launched the review.
   - name: result-arrived
     type: regex
-    pattern: '<task-notification>(?=(?:(?!</task-notification>)[\s\S])*?multi-agent-patterns:review)(?=(?:(?!</task-notification>)[\s\S])*?<status>completed</status>)(?:(?!</task-notification>)[\s\S])*?<result>\{\\"verdict\\":\\"(?:APPROVE|CHANGES_REQUESTED)\\"'
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:review"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
     target: trace
   # The PreToolUse(Workflow) hook opened an (ephemeral) run.
   - name: run-opened
