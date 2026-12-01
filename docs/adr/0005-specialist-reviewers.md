@@ -36,6 +36,12 @@ A **dynamic workflow** by default:
   - `PreToolUse(Workflow)` stores `pending_review = {tool_use_id, diff_sha}` and opens an ephemeral `review` run when no run is active. A typed `/review` opens nothing.
   - `on_verdict.py` persists `run.review` only if the diff hash is unchanged. It never touches the Pattern 1 `verdict` or `iterations`.
   - An ephemeral run ends once no `pending_*` is left, so a verify and a review launched together both land.
+- **Result size.** The task-notification cuts `<result>` at about 8000 characters (ADR-0001).
+  - `review.js` cuts `issue`, `evidence` and `verifier_evidence` to 400 code points each. If the result's JSON is still over 7000 characters, it lowers that cut by 20% at a time, down to 60. With 15 long findings, the cut ends near 100.
+  - A result that still does not fit is read from the workflow record (ADR-0001).
+- **Locations are checked.** In the M1 mechanics run, a verifier confirmed a finding about a file that does not exist. Two changes:
+  - `finding-verifier` must start its evidence with real command output showing that `file:line` exists.
+  - `on_verdict.py` sets `path_invalid` on every stored finding: `true` when the file is not a file inside the repo, or the line is past its end. Such findings are reported, not dropped, and the lead is told how many there are.
 - **Labels** are `review:<dim>` and `check:<dim>:<i>[:retry]`, never `verifier`, so the Pattern 1 journal cross-check (`lib/journal.py`) ignores review runs.
 - **Evals (ADR-0009, layer a):**
   - `plugin/evals/review/` is the quality case: 3 real defects in different dimensions and 2 decoys, one grader per defect. It measures Δ.

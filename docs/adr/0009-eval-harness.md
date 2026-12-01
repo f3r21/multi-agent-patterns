@@ -56,10 +56,13 @@ Three layers, each covering what the others cannot:
 - **Budget (Max 5x).** Evals always run **per pattern** and always with a cost cap:
 
   ```bash
-  claude plugin eval ./plugin --tag pattern-N --scaffold --max-cost-usd 5 --json plugin/evals/results/pattern-N.json
+  claude plugin eval ./plugin --tag pattern-N --scaffold --allow-tools Bash Workflow Read Grep Glob --keep-temp --max-cost-usd 5 --json plugin/evals/results/pattern-N.json
   ```
 
-  The default cap is USD 5 per pattern, raised explicitly when runs are raised. `--trust-plugin` and `--allow-tools Bash Edit Write` are added only for cases that need them.
+  The default cap is USD 5 per pattern, raised explicitly when runs are raised.
+  - **Tool grants.** A case's `allowed_tools` does not grant anything by itself. The run's permission mode is `dontAsk`, and in the M1 mechanics run the workflow subagents got `permission_denied` on `Read`. So every workflow case passes `--allow-tools Bash Workflow Read Grep Glob`.
+  - Cases that edit code add `Edit Write`. `--trust-plugin` is added only where needed.
+  - Mechanics cases add `--ablation none`.
 
 ### M0 skeleton
 - `plugin/evals/smoke/` (`case.yaml` + `scaffold.sh`): fix one bug in `textkit/slug.py`, run the tests last with `tee test-result.txt`. Graders: `tool_used` (the test command ran), `regex` on the result file, `tests-pass-in-tool-output` (item 1), and `tests-untouched` (item 5). Both trace regexes were checked with Node: `tests-pass-in-tool-output` against the 15 variants in item 1, and `tests-untouched` against Write, MultiEdit and NotebookEdit on `tests/`. The plugin has no components yet, so WITH ≈ W/OUT. The smoke case validates the pipeline, not quality.
@@ -100,6 +103,14 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
   - **The baseline solved the case perfectly.** It found the collision and refuted the decoy, so the case sat at the capability ceiling (SCOPE.md §3.1) and could not show any gain. The case was replaced by a harder one, and that replacement is the reason for *Calibrate → freeze → measure*.
   - The WITH arm wrote a stray `hello-world.md` into the repo through Bash, after a failed `mktemp`, then deleted it. `code-untouched` cannot see this, which is the known Bash gap of item 5.
   - Follow-up: the `description`/`whenToUse` of `review.js` were rewritten to match requests like "review these changes".
+
+- **Pattern 5 mechanics run (2026-12-01T21:43Z, v2.1.333, `--ablation none --runs 1`, `results/pattern-5-mechanics.json`, trace `e-XkI2Gg`):**
+  - `workflow-launched`, `run-opened` and `verdict-line` passed. The first `result-arrived` grader failed, and it was the grader that was wrong, not the run.
+  - **Under `claude -p` the workflow runs in the background, and the session waits for it.** Both `Workflow` calls returned `async_launched`. Each completion produced a `system` `task_notification` event, then a new turn. The report's "1 turn" is the last `result` only.
+  - **In the eval trace, the notification is a `{"type":"system","subtype":"task_notification","tool_use_id",…,"status"}` event without the result.** The `<task-notification>` text with `<result>` appears only in the session transcript. The grader now binds the `Workflow` call's id to that event. Checked with Node: it matches the real trace, and misses with no notification, status `failed`, another `tool_use_id` or another workflow.
+  - **The `<result>` in the notification is cut at about 8000 characters** (`... (truncated N chars, full result in <output-file>)`). The first review result (8247 characters) did not parse, so the hook rejected it as off-schema, and the model relaunched the review. The second result (7366 characters) was recorded. Both full results pass `valid_review()`. Fix in ADR-0001/0005: the workflows clip text fields, and the hook falls back to the workflow record.
+  - Workflow subagents got `permission_denied` on `Read` (`dontAsk`), hence the tool grants above.
+  - A reviewer reported a file outside the repo (`/private/tmp/e-…/tests/test_notes.py`), and the verifier confirmed it. Fix in ADR-0005: `path_invalid`.
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.
