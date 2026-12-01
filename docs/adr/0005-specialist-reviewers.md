@@ -17,8 +17,32 @@ A **dynamic workflow** by default:
 
 ## Enforcement
 - Findings and verdict are structured output (`schema`); the workflow, not a reviewer, decides what reaches the report.
-- A finding without a verifier confirmation is dropped in code.
+- Only a refutation backed by evidence drops a finding, and that rule lives in code. A finding nobody could verify stays `unverified` and, if it is a blocker or major, blocks the APPROVE (see *Implementation*).
 - Reviewers are read-only (no Edit/Write).
+
+## Implementation (M1)
+- `plugin/workflows/review.js`, launched with the Workflow tool as `multi-agent-patterns:review`, args `{original_task, decisions?}`. Without `original_task` it refuses to run (Pattern 6), and every agent prompt carries `<original_task>` and `<decisions>` verbatim.
+- **Find:** the three existing specialists (`security`, `simplicity`, `edge-case`) run as a `pipeline`, so each dimension starts verifying as soon as its finder returns. No `ux` reviewer and no `dimensions` arg in v1.
+- **Verify:** one fresh `finding-verifier` (read-only, `sonnet`) per finding. It returns `{confirmed, severity, evidence}`, and `evidence` must be at least 20 characters.
+- **Rules enforced in code** (`review.js`, and again in `on_verdict.py`). No model emits the verdict:
+  - The final severity of a confirmed finding is the **less severe** of the finder's and the verifier's ratings. Both are kept (`finder_severity`, `verifier_severity`) so evals can measure how much verifiers downgrade.
+  - A verifier with no result is retried once. If it fails again, the finding is `unverified` and keeps the finder's severity.
+  - A refutation (`confirmed: false`) with empty or trivial evidence (under 20 characters) leaves the finding `unverified`, not refuted.
+  - Cap: 5 findings per dimension, most severe first. A capped blocker or major counts as blocking (`capped_blocking`), because nobody verified it.
+  - `CHANGES_REQUESTED` if any confirmed or unverified finding is a blocker or major, or `capped_blocking > 0`. Otherwise `APPROVE`. Unverified nits do not block.
+  - A finder with no result aborts the workflow: that dimension was not reviewed, and an APPROVE would misstate the coverage.
+  - The hook only ever coerces toward the stricter verdict (`coerced: true`). It rejects a result whose severities break the rules above.
+- **Run state (ADR-0008).** `/review` behaves like `/verify`:
+  - `PreToolUse(Workflow)` stores `pending_review = {tool_use_id, diff_sha}` and opens an ephemeral `review` run when no run is active. A typed `/review` opens nothing.
+  - `on_verdict.py` persists `run.review` only if the diff hash is unchanged. It never touches the Pattern 1 `verdict` or `iterations`.
+  - An ephemeral run ends once no `pending_*` is left, so a verify and a review launched together both land.
+- **Labels** are `review:<dim>` and `check:<dim>:<i>[:retry]`, never `verifier`, so the Pattern 1 journal cross-check (`lib/journal.py`) ignores review runs.
+- **Eval:** `plugin/evals/review/` (ADR-0009, layer a). Unit tests: `test_review_workflow.py` (Node, stubbed `agent()`) and `test_review.py` (hooks).
+
+### Known gaps (for M3, Pattern 7)
+- Nothing gates on the review yet. Pattern 7 should require an `APPROVE` bound to the current diff hash, the way `TaskCompleted` requires a PASS.
+- The stored review is not cross-checked against the workflow journal, unlike the Pattern 1 PASS. A Bash-forged `run.review` would pass until that check exists.
+- The 20-character evidence floor is a heuristic: it stops empty and token refutations, not a confident wrong one.
 
 ## MAST failure modes addressed
 - FM-3.2 No or incomplete verification: every finding is verified independently.
