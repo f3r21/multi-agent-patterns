@@ -46,4 +46,10 @@ const result = await agent(
 if (!result) {
   throw new Error('the verifier returned no verdict')
 }
+// Enforced in code, not only in the verifier prompt: any blocker or major finding means FAIL.
+// The verdict hook applies the same rule again (plugin/hooks/on_verdict.py).
+const blocking = result.findings.some(f => f.severity === 'blocker' || f.severity === 'major')
+if (blocking && result.verdict === 'PASS') {
+  return { verdict: 'FAIL', findings: result.findings, coerced: true }
+}
 return { verdict: result.verdict, findings: result.findings }

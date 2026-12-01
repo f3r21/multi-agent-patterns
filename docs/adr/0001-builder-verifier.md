@@ -28,6 +28,7 @@ The loop has `max_rounds` (default 3). After that, it stops and escalates to the
   - `<status>` is `completed`.
   - The `<result>` validates against the verdict schema.
 - **Any other notification is ignored.** A notification typed by a person has the same keys as a real one, and only the tool-use-id match separates them. For extra assurance, the hook can cross-check `<transcript_dir>/journal.jsonl`.
+- **No PASS with a blocker or major finding.** The rule is enforced in code twice, not only in the verifier prompt. `verify.js` turns such a PASS into FAIL with `coerced: true`. `on_verdict.py` applies the same rule to any result, in case it did not come through `verify.js`. Tests: `test_verify_workflow.py` (Node, stubbed agent) and `test_verify.py`.
 - **Hash recheck.** The hook then recomputes the hash. If it differs from `pending_verify.diff_sha`, the code changed during verification and the verdict is discarded.
 - **Completion gate.** `TaskCompleted` on an `[IMPL]` task exits 2 unless the stored verdict is PASS **and** its hash equals the current hash. Any later edit invalidates the PASS (`Stale verdict`).
 - **Journal cross-check (M1).** `TaskCompleted` also requires the stored PASS to match the **latest** verifier result in the workflow journal, at `<dir of transcript_path>/<session_id>/subagents/workflows/<wf_run_id>/journal.jsonl` (format observed in v2.1.333).

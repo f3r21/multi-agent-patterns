@@ -14,6 +14,7 @@ from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")
+BLOCKING = ("blocker", "major")
 
 
 def tag(text, name):
@@ -69,6 +70,12 @@ else:
     verdict = {"verdict": result["verdict"], "findings": result["findings"],
                "diff_sha": current, "tool_use_id": pending.get("tool_use_id"),
                "wf_run_id": pending.get("wf_run_id")}
+    # A PASS with a blocker or major finding is a FAIL (also enforced in verify.js; this covers a
+    # result that did not come through it).
+    if verdict["verdict"] == "PASS" and any(f["severity"] in BLOCKING for f in verdict["findings"]):
+        verdict.update(verdict="FAIL", coerced=True)
+    elif result.get("coerced") is True:
+        verdict["coerced"] = True
     message = None
 
 
@@ -93,6 +100,8 @@ if verdict is not None:
     else:
         message = "Verifier verdict FAIL recorded (round {}/{}). Findings: {}".format(
             n, max_rounds, json.dumps(verdict["findings"]))
+        if verdict.get("coerced"):
+            message += " (The verifier said PASS, but a blocker or major finding makes it FAIL.)"
         if n >= max_rounds and updated.get("pattern") != rs.EPHEMERAL:
             message += (" max_rounds reached: stop iterating and escalate to the human with these findings.")
 rs.emit_context("UserPromptSubmit", message)

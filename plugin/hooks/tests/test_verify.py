@@ -1,4 +1,5 @@
 """Pattern 1 (ADR-0001): pending capture, verdict persistence and the completion gate."""
+import json
 import os
 
 from helpers import S1, HookTestCase, rs
@@ -64,6 +65,37 @@ class VerifyFlowTest(HookTestCase):
         self.assertIsNone(self.run_state()["verdict"])
         self.assertIn("schema", self.context(r))
 
+    def test_pass_with_blocking_finding_becomes_fail(self):
+        self.start_run()
+        for severity in ("blocker", "major"):
+            with self.subTest(severity=severity):
+                self.launch()
+                result = json.dumps({"verdict": "PASS", "findings": [
+                    {"file": "textkit/slug.py", "line": 2, "severity": severity, "issue": "wrong"}]})
+                r = self.notify(**{'{"verdict":"PASS","findings":[]}': result})
+                verdict = self.run_state()["verdict"]
+                self.assertEqual((verdict["verdict"], verdict["coerced"]), ("FAIL", True))
+                self.assertIn("makes it FAIL", self.context(r))
+
+    def test_pass_with_only_nits_stays_pass(self):
+        self.start_run()
+        self.launch()
+        result = json.dumps({"verdict": "PASS", "findings": [
+            {"file": "textkit/slug.py", "line": None, "severity": "nit", "issue": "naming"}]})
+        self.notify(**{'{"verdict":"PASS","findings":[]}': result})
+        verdict = self.run_state()["verdict"]
+        self.assertEqual(verdict["verdict"], "PASS")
+        self.assertNotIn("coerced", verdict)
+
+    def test_coerced_pass_cannot_complete_impl_task(self):
+        self.start_run()
+        self.launch()
+        result = json.dumps({"verdict": "PASS", "findings": [
+            {"file": "textkit/slug.py", "line": 2, "severity": "blocker", "issue": "wrong"}]})
+        self.notify(**{'{"verdict":"PASS","findings":[]}': result})
+        p = self.payload("taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        self.assertExit(self.run_hook("gate_task_completed.py", p), 2)
+
     def test_code_changed_during_verification_discards_verdict(self):
         self.start_run()
         self.launch()
@@ -92,6 +124,17 @@ class VerifyFlowTest(HookTestCase):
         p = self.payload("userpromptexpansion_plugin_command", command_name="multi-agent-patterns:verify")
         self.assertExit(self.run_hook("on_run_entry.py", p), 0)
         self.assertIsNone(self.run_state())
+
+    def test_launch_notify_journal_complete(self):
+        self.start_run()
+        self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
+        self.launch()
+        self.notify()
+        self.write_journal("wf_fixture-0001")
+        p = self.payload("taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        self.assertExit(self.run_hook("gate_task_completed.py", p), 0)
+        self.write("textkit/slug.py", "def slugify(text):\n    return 'edited after PASS'\n")
+        self.assertIn("Stale verdict", self.run_hook("gate_task_completed.py", p).stderr)
 
 
 class TaskCompletedTest(HookTestCase):
@@ -178,16 +221,3 @@ class TaskCompletedTest(HookTestCase):
         before = diff_hash(self.root)
         self.start_run()
         self.assertEqual(diff_hash(self.root), before)
-
-
-class EndToEndTest(VerifyFlowTest):
-    def test_launch_notify_journal_complete(self):
-        self.start_run()
-        self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
-        self.launch()
-        self.notify()
-        self.write_journal("wf_fixture-0001")
-        p = self.payload("taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
-        self.assertExit(self.run_hook("gate_task_completed.py", p), 0)
-        self.write("textkit/slug.py", "def slugify(text):\n    return 'edited after PASS'\n")
-        self.assertIn("Stale verdict", self.run_hook("gate_task_completed.py", p).stderr)
