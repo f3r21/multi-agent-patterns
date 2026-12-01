@@ -1,0 +1,40 @@
+# multi-agent-patterns
+
+Claude Code plugin implementing 7 research-backed multi-agent patterns, enforced with hooks.
+Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing anything).
+
+## Working with Fernando
+- Talk to Fernando in **Spanish**. Everything that ships (agents, skills, workflows, hooks, README, ADRs) is written in **English**.
+- He is the only user for now (testbed: `arxiv-digest`); it will be published later, so keep it publishable.
+
+## Layout
+- `plugin/` — the shipped plugin (plugin root). Only `plugin.json` goes inside `plugin/.claude-plugin/`.
+  - `agents/`, `skills/`, `workflows/` (JS dynamic workflows), `hooks/hooks.json` + scripts.
+- `docs/adr/` — one ADR per pattern (`0000-template.md`). `docs/research/` — experiment results.
+- `evals/` — `claude plugin eval` suites (baseline = no plugin).
+- `prototypes/teams-lab/` — proven hook prototypes from the agent-teams experiment. Reference only.
+
+## Commands
+- Validate: `claude plugin validate ./plugin --strict`
+- Dev session with the plugin: `claude --plugin-dir ./plugin` — after edits run `/reload-plugins`.
+- Evals: `claude plugin eval` (see https://code.claude.com/docs/en/plugin-evals).
+
+## Architecture (decided, see SCOPE.md §4)
+- Hybrid: **agent teams** for shared-tree work (patterns 1, 2, 6); **dynamic workflows** where code must guarantee the rule (3, 4, 5); **plugin hooks** as the enforcement layer for both; pattern 7 composes them.
+- Fallback: if `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` is off, patterns 1/2/6 must degrade to subagents + workflows.
+
+## Design rules (from teams-lab evidence — do not regress)
+1. Enforce with hooks or code, not prompts. A rule that only lives in a prompt is a suggestion.
+2. Agents never write the control files that govern them (`owners.json`, `verdict.json`). Verdicts come from structured output (`schema`) and are persisted by a hook or the workflow.
+3. A verifier PASS is bound to the diff hash; any later change invalidates it. Verifiers are always fresh teammates/subagents.
+4. Ownership: `PreToolUse` on Edit/Write uses `agent_type` (= teammate name in teams). Bash can bypass it, so keep the git-status backstop at `TaskCompleted`.
+5. Plugin hooks fire in every session: scope every gate to an active pattern run (e.g. a run marker in `.team/`), never block ordinary work.
+6. Teammate hygiene: shut down verifiers/reviewers when done; one final message per teammate.
+7. Worktree subagents: clean up worktrees after selecting a winner; `.claude/worktrees/` is gitignored.
+8. Blind council: common output schema, seeded shuffle via `args`, exclude self-votes from the tally. Workflows can't use `Date.now()`/`Math.random()`.
+9. Best of N needs a discriminating evaluator (hidden/stress cases), not only the visible tests.
+10. Cite real numbers from SCOPE.md §3; never reintroduce the unsourced "~30% collisions" figure.
+
+## Process
+- Milestones M0→M4 in SCOPE.md §8. Write/update the pattern's ADR before implementing it.
+- Run `claude plugin validate` before every commit. Don't commit `.team/` or worktrees.
