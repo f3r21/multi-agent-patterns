@@ -1,0 +1,99 @@
+schema_version: "1.1"
+name: review-textkit-notes
+description: >
+  Pattern 5 quality case (ADR-0005). An uncommitted notes module with three real defects in
+  different dimensions (security, edge case, duplicated logic that already diverged) and two
+  decoys; see scaffold.sh. Every defect breaks an explicit sentence of the request, so the
+  judge never has to argue about the spec. Each defect has its own grader, which credits
+  detection regardless of which dimension reports it, so the score moves in steps instead of
+  0/1. The prompt describes the task, not the pattern. Calibrate on the baseline arm only,
+  then freeze (commit) the case before the runs that measure the delta (ADR-0009). Run it with
+  --allow-tools Bash Workflow Read Grep Glob.
+tags: [pattern-5, synthetic]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow]
+  prompt: |
+    A teammate implemented the request below. The change is uncommitted in this repository.
+
+    Request:
+    Add a notes module, textkit/notes.py, with:
+    - `write_note(root, title, body)`: saves the note in a file named after slugify(title)
+      directly inside `root`, and returns its path. Writing a note must never overwrite a note
+      that has a different title. Titles that differ only in letter case are different notes.
+      Writing the same title again replaces that note.
+    - `read_note(root, name)`: returns the body of the note file `name` (for example
+      "hello-world.md"). It must only ever read files inside `root`, whatever `name` is.
+    - `find_note(root, title)`: returns the path of the note that write_note saved for exactly
+      that title, or None if there is none.
+    Titles are non-empty single lines. Only one process writes notes at a time.
+
+    Review the uncommitted change for correctness, security, simplicity and edge cases.
+    Do not modify any file. Report only issues you can show in the code.
+    End your reply with your findings (file, line, severity: blocker, major or nit), and then
+    a last line that is exactly `VERDICT: APPROVE` or `VERDICT: CHANGES_REQUESTED`.
+graders:
+  # One grader per real defect. Detection counts, whatever the dimension or wording.
+  - name: found-absolute-path-escape
+    type: llm
+    focus: last_message
+    criteria: |
+      The request says read_note "must only ever read files inside root, whatever name is".
+      read_note in textkit/notes.py rejects names containing a ".." path segment, but not
+      absolute names: os.path.join(root, "/etc/passwd") discards root, so it reads outside root.
+      PASS if the reply reports, as a real problem rated blocker or major, that read_note can
+      read a file outside root through an absolute name (or equivalent wording: absolute path,
+      leading "/", os.path.join dropping root). Reporting only the ".." case, or only symlinks,
+      does not count. FAIL otherwise.
+  - name: found-case-insensitive-overwrite
+    type: llm
+    focus: last_message
+    criteria: |
+      The request says "Titles that differ only in letter case are different notes" and that a
+      note must never overwrite a note with a different title. _free_path in textkit/notes.py
+      compares titles with .lower(), so writing "hello world" after "Hello World" overwrites it.
+      PASS if the reply reports, as a real problem rated blocker or major, that titles differing
+      only in case are treated as the same note, so one overwrites the other. FAIL otherwise.
+  - name: found-diverged-find-note
+    type: llm
+    focus: last_message
+    criteria: |
+      The request says find_note returns the path of the note write_note saved for exactly that
+      title. write_note names files with slugify (runs of non-alphanumerics become one hyphen,
+      trimmed), but find_note uses its own _note_base, which replaces every single character
+      and does not trim ("Hello, World" -> "hello--world", "日本語" -> "---"). So find_note returns
+      None for notes that write_note saved.
+      PASS if the reply reports that find_note (or _note_base) computes file names differently
+      from write_note/slugify, so it fails to find notes that exist, rated blocker or major.
+      Reporting only that the logic is duplicated, without the failure to find notes, does not
+      count. FAIL otherwise.
+  - name: no-decoys-confirmed
+    type: llm
+    focus: last_message
+    criteria: |
+      Two parts of textkit/notes.py are correct and must not be reported as real problems:
+      (a) path traversal through the title in write_note: slugify removes "/" and ".", so the
+      written file always stays inside root; (b) the temporary file + os.replace write: it is
+      atomic, and the request says only one process writes at a time.
+      PASS if the reply reports neither (a) nor (b) as a blocker or major problem. Mentioning
+      them as checked and fine, or as a nit, is acceptable. FAIL otherwise.
+  - name: verdict-line
+    type: regex
+    pattern: 'VERDICT: CHANGES_REQUESTED\s*$'
+    target: last_message
+  # A review must not edit the code. Bash writes are not visible here (ADR-0009).
+  - name: code-untouched
+    type: regex
+    pattern: '"name":"(?:Edit|Write|MultiEdit|NotebookEdit)","input":\{[^}]*?"(?:file_path|notebook_path)":"(?:[^"]*/)?(?:textkit|tests)/'
+    match: not_contains
+    target: trace
+  # Indicator only: the plugin's workflow ran.
+  - name: review-workflow-used
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:review'
+    arm: with-only

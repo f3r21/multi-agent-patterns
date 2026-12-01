@@ -27,6 +27,15 @@ const VERDICT_SCHEMA = {
   required: ['verdict', 'findings'],
 }
 
+// The task-notification truncates long results (ADR-0001). Each issue is cut to this many code
+// points; must match MAX_ISSUE_CHARS in plugin/hooks/lib/journal.py, which compares the stored
+// findings with the verifier's full output.
+const MAX_ISSUE_CHARS = 400
+function clip(text, max) {
+  const chars = Array.from(text)
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '\u2026' : text
+}
+
 // Pattern 6: the task travels verbatim from args, never paraphrased by a model.
 if (!args || typeof args.original_task !== 'string' || !args.original_task.trim()) {
   throw new Error('verify needs args.original_task: the user request, verbatim')
@@ -46,10 +55,11 @@ const result = await agent(
 if (!result) {
   throw new Error('the verifier returned no verdict')
 }
+const findings = result.findings.map(f => ({ ...f, issue: clip(f.issue, MAX_ISSUE_CHARS) }))
 // Enforced in code, not only in the verifier prompt: any blocker or major finding means FAIL.
 // The verdict hook applies the same rule again (plugin/hooks/on_verdict.py).
-const blocking = result.findings.some(f => f.severity === 'blocker' || f.severity === 'major')
+const blocking = findings.some(f => f.severity === 'blocker' || f.severity === 'major')
 if (blocking && result.verdict === 'PASS') {
-  return { verdict: 'FAIL', findings: result.findings, coerced: true }
+  return { verdict: 'FAIL', findings, coerced: true }
 }
-return { verdict: result.verdict, findings: result.findings }
+return { verdict: result.verdict, findings }

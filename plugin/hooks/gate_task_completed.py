@@ -14,7 +14,7 @@ from lib.journal import check_pass  # noqa: E402
 
 payload = rs.read_payload()
 run = rs.guarded_run(payload)
-if run is None or run.get("pattern") == rs.EPHEMERAL:
+if run is None or run.get("pattern") in rs.EPHEMERAL:
     sys.exit(0)
 if "[IMPL]" not in (payload.get("task_subject") or ""):
     sys.exit(0)

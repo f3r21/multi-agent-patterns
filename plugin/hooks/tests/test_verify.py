@@ -204,6 +204,15 @@ class TaskCompletedTest(HookTestCase):
         self.assertExit(r, 2)
         self.assertIn("latest verifier run", r.stderr)
 
+    def test_long_issue_clipped_by_workflow_still_matches_journal(self):
+        full = [{"file": "textkit/slug.py", "line": 2, "severity": "nit", "issue": "n" * 1000}]
+        self.start_run()
+        rs.update(self.root, S1, lambda r: r.update(verdict={
+            "verdict": "PASS", "findings": [dict(full[0], issue="n" * 399 + "\u2026")],
+            "diff_sha": diff_hash(self.root), "wf_run_id": "wf_pass"}))
+        self.write_journal("wf_pass", findings=full)
+        self.assertExit(self.complete(), 0)
+
     def test_non_verifier_journal_entries_ignored(self):
         self.start_run()
         self.set_verdict("PASS", diff_hash(self.root))

@@ -7,9 +7,9 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 
 | Event (matcher) | Script | Role |
 |---|---|---|
-| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run. For `verify`, store `pending_verify = {tool_use_id, diff_sha}` |
-| `PostToolUse` (`Workflow`) | `on_workflow_launched.py` | Add `task_id` / `run_id` / `transcript_dir` to `pending_verify` |
-| `UserPromptSubmit` | `on_verdict.py` | Persist the `/verify` verdict from its `<task-notification>` (the only verdict writer) |
+| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run. For `verify` / `review`, store `pending_verify` / `pending_review` = `{tool_use_id, diff_sha}`, opening an ephemeral run outside a pattern run |
+| `PostToolUse` (`Workflow`) | `on_workflow_launched.py` | Add `task_id` / `run_id` / `transcript_dir` to the matching `pending_*` |
+| `UserPromptSubmit` | `on_verdict.py` | Persist the `/verify` verdict or the `/review` result from its `<task-notification>`, re-applying their verdict rules (the only writer of both). A truncated `<result>` is read from the workflow record. Review findings get `path_invalid` when their `file:line` is not in the repo. An ephemeral run ends when no `pending_*` is left |
 | `PreToolUse` (`Agent`), `TaskCreated` | `gate_handoff.py` | Pattern 6: `<original_task>` + `<decisions>` in every handoff |
 | `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `gate_control_files.py` | Edit/Write into `.team/` blocked for everyone; only the lead may run `run_ctl.py`. The Bash part is a **textual heuristic** (see below) |
 | `TaskCompleted` | `gate_task_completed.py` | Pattern 1: `[IMPL]` needs a PASS bound to the current diff hash and matching the latest verifier result in the workflow journal |

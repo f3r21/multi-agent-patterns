@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit: persist the /verify verdict from its <task-notification> (ADR-0001).
+"""UserPromptSubmit: persist the /verify verdict or the /review result from its <task-notification>
+(ADR-0001, ADR-0005).
 
-The verdict is accepted only if the notification's tool-use-id (and task-id) match pending_verify,
-its status is completed, the <result> validates against the verdict schema and the diff hash is
-unchanged since launch. Any other notification is ignored. This hook is the only writer of verdicts."""
+A result is accepted only if the notification's tool-use-id (and task-id) match pending_verify or
+pending_review, its status is completed, the <result> validates against that workflow's schema and
+the diff hash is unchanged since launch. Any other notification is ignored. This hook is the only
+writer of verdicts and reviews, and it re-applies the verdict rules of verify.js and review.js.
+
+The notification cuts <result> at about 8000 characters (v2.1.333). A result that does not parse
+is read from the workflow record, <dir of transcript_path>/<session_id>/workflows/<wf_run_id>.json,
+which Claude Code writes outside the project tree. Its path comes from the payload and
+pending_*, never from the notification text."""
 import json
 import os
 import re
@@ -13,13 +20,25 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
 
-SEVERITIES = ("blocker", "major", "nit")
+SEVERITIES = ("blocker", "major", "nit")  # most severe first
 BLOCKING = ("blocker", "major")
+DIMENSIONS = ("security", "simplicity", "edge-case")
+MIN_EVIDENCE_CHARS = 20  # must match plugin/workflows/review.js
+NAMES = {"verify": "Verification", "review": "Review"}
+TRUNCATED = re.compile(r"\.\.\. \(truncated \d+ chars")
 
 
 def tag(text, name):
     m = re.search(r"<{0}>(.*?)</{0}>".format(name), text, re.S)
     return m.group(1).strip() if m else None
+
+
+def is_line(value):
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def valid_verdict(obj):
@@ -30,61 +49,179 @@ def valid_verdict(obj):
         return False
     for f in findings:
         if not (isinstance(f, dict) and isinstance(f.get("file"), str) and isinstance(f.get("issue"), str)
-                and f.get("severity") in SEVERITIES
-                and (f.get("line") is None or (isinstance(f.get("line"), int) and not isinstance(f.get("line"), bool)))):
+                and f.get("severity") in SEVERITIES and is_line(f.get("line"))):
             return False
     return True
+
+
+def less_severe(a, b):
+    return a if SEVERITIES.index(a) >= SEVERITIES.index(b) else b
+
+
+def has_evidence(text):
+    return isinstance(text, str) and len(text.strip()) >= MIN_EVIDENCE_CHARS
+
+
+def valid_review_finding(f, statuses):
+    if not (isinstance(f, dict) and f.get("dimension") in DIMENSIONS and isinstance(f.get("file"), str)
+            and is_line(f.get("line")) and isinstance(f.get("issue"), str) and isinstance(f.get("evidence"), str)
+            and f.get("status") in statuses and f.get("finder_severity") in SEVERITIES
+            and f.get("severity") in SEVERITIES
+            and (f.get("verifier_severity") is None or f.get("verifier_severity") in SEVERITIES)
+            and (f.get("verifier_evidence") is None or isinstance(f.get("verifier_evidence"), str))):
+        return False
+    if f["status"] == "confirmed":
+        return f["verifier_severity"] is not None and f["severity"] == less_severe(f["finder_severity"], f["verifier_severity"])
+    return f["severity"] == f["finder_severity"]
+
+
+def valid_review(obj):
+    if not isinstance(obj, dict) or obj.get("verdict") not in ("APPROVE", "CHANGES_REQUESTED"):
+        return False
+    findings, refuted = obj.get("findings"), obj.get("refuted")
+    if not (isinstance(findings, list) and isinstance(refuted, list)):
+        return False
+    if not (is_count(obj.get("capped")) and is_count(obj.get("capped_blocking"))
+            and obj["capped_blocking"] <= obj["capped"]):
+        return False
+    return (all(valid_review_finding(f, ("confirmed", "unverified")) for f in findings)
+            and all(valid_review_finding(f, ("refuted",)) for f in refuted))
+
+
+def verify_record(result, current):
+    record = {"verdict": result["verdict"], "findings": result["findings"]}
+    # A PASS with a blocker or major finding is a FAIL (also enforced in verify.js; this covers a
+    # result that did not come through it).
+    if record["verdict"] == "PASS" and any(f["severity"] in BLOCKING for f in record["findings"]):
+        record.update(verdict="FAIL", coerced=True)
+    elif result.get("coerced") is True:
+        record["coerced"] = True
+    return record
+
+
+def review_record(result, current):
+    findings = list(result["findings"])
+    refuted = []
+    # A refutation without real evidence does not drop a finding: it stays unverified with the
+    # reviewer's severity (also enforced in review.js).
+    for f in result["refuted"]:
+        if has_evidence(f.get("verifier_evidence")):
+            refuted.append(f)
+        else:
+            findings.append(dict(f, status="unverified", severity=f["finder_severity"]))
+    findings.sort(key=lambda f: SEVERITIES.index(f["severity"]))
+    record = {"verdict": result["verdict"], "findings": findings, "refuted": refuted,
+              "unverified": sum(1 for f in findings if f["status"] == "unverified"),
+              "capped": result["capped"], "capped_blocking": result["capped_blocking"]}
+    # Only ever coerced toward the stricter verdict: blocker/major findings (confirmed or
+    # unverified) and capped blocker/major findings forbid an APPROVE.
+    blocking = record["capped_blocking"] > 0 or any(f["severity"] in BLOCKING for f in findings)
+    if record["verdict"] == "APPROVE" and blocking:
+        record.update(verdict="CHANGES_REQUESTED", coerced=True)
+    return record
+
+
+def location_exists(root, file, line):
+    """True if `file` is a file inside the repo and has at least `line` lines (when given)."""
+    real_root = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(root, file))
+    if os.path.commonpath([real_root, path]) != real_root or not os.path.isfile(path):
+        return False
+    if line is None:
+        return True
+    try:
+        with open(path, "rb") as f:
+            return 1 <= line <= sum(1 for _ in f)
+    except OSError:
+        return False
+
+
+def mark_invalid_paths(record, root):
+    """Flag findings whose file:line does not exist inside the repo. They are reported, not dropped."""
+    for f in record["findings"] + record["refuted"]:
+        f["path_invalid"] = not location_exists(root, f["file"], f["line"])
+    record["path_invalid"] = sum(1 for f in record["findings"] + record["refuted"] if f["path_invalid"])
+
+
+def workflow_record_result(payload, pending):
+    """The full result from the workflow record, or None if it is missing or not this launch."""
+    if not pending.get("wf_run_id"):
+        return None
+    path = os.path.join(os.path.dirname(payload.get("transcript_path") or ""), payload.get("session_id") or "",
+                        "workflows", "{}.json".format(pending["wf_run_id"]))
+    try:
+        with open(path) as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("taskId") != pending.get("task_id") \
+            or record.get("status") != "completed":
+        return None
+    return record.get("result")
+
+
+def finding_line(f):
+    line = "[{}/{}] {}:{} {}".format(f["severity"], f["status"], f["file"], f["line"], f["issue"])
+    return line + (" (file:line not found in the repo)" if f.get("path_invalid") else "")
 
 
 payload = rs.read_payload()
 prompt = payload.get("prompt") or ""
 if "<task-notification>" not in prompt:
     sys.exit(0)
-run = rs.guarded_run(payload)
-pending = (run or {}).get("pending_verify")
-if not pending or tag(prompt, "tool-use-id") != pending.get("tool_use_id"):
+run = rs.guarded_run(payload) or {}
+tool_use_id = tag(prompt, "tool-use-id")
+kind = next((k for k in rs.EPHEMERAL
+             if tool_use_id and (run.get("pending_" + k) or {}).get("tool_use_id") == tool_use_id), None)
+if kind is None:
     sys.exit(0)
+pending = run["pending_" + kind]
 if pending.get("task_id") and tag(prompt, "task-id") != pending.get("task_id"):
     sys.exit(0)
 
 root, sid = rs.project_root(payload), payload["session_id"]
 max_rounds = rs.config()["max_rounds"]
 status = tag(prompt, "status")
+raw = tag(prompt, "result") or ""
 try:
-    result = json.loads(tag(prompt, "result") or "")
+    result = json.loads(raw)
 except ValueError:
-    result = None
+    result = workflow_record_result(payload, pending)
 current = diff_hash(root)
+name = NAMES[kind]
+valid = valid_verdict if kind == "verify" else valid_review
 
+record = None
 if status != "completed":
-    message = "Verification did not complete (status: {}). No verdict recorded; launch /verify again.".format(status)
-    verdict = None
-elif not valid_verdict(result):
-    message = "Verification result does not match the verdict schema. No verdict recorded; launch /verify again."
-    verdict = None
+    message = "{} did not complete (status: {}). Nothing recorded; launch /{} again.".format(name, status, kind)
+elif result is None and TRUNCATED.search(raw):
+    message = ("{} result was truncated in the notification and the workflow record was not found. "
+               "Nothing recorded; launch /{} again.".format(name, kind))
+elif not valid(result):
+    message = "{} result does not match the {} schema. Nothing recorded; launch /{} again.".format(
+        name, "verdict" if kind == "verify" else "review", kind)
 elif current != pending.get("diff_sha"):
-    message = ("Verdict discarded: the code changed during verification (diff {} -> {}). "
-               "Launch a fresh /verify.".format(str(pending.get("diff_sha"))[:12], current[:12]))
-    verdict = None
+    message = ("{} discarded: the code changed during {} (diff {} -> {}). Launch a fresh /{}.".format(
+        name, "verification" if kind == "verify" else "review",
+        str(pending.get("diff_sha"))[:12], current[:12], kind))
 else:
-    verdict = {"verdict": result["verdict"], "findings": result["findings"],
-               "diff_sha": current, "tool_use_id": pending.get("tool_use_id"),
-               "wf_run_id": pending.get("wf_run_id")}
-    # A PASS with a blocker or major finding is a FAIL (also enforced in verify.js; this covers a
-    # result that did not come through it).
-    if verdict["verdict"] == "PASS" and any(f["severity"] in BLOCKING for f in verdict["findings"]):
-        verdict.update(verdict="FAIL", coerced=True)
-    elif result.get("coerced") is True:
-        verdict["coerced"] = True
+    record = (verify_record if kind == "verify" else review_record)(result, current)
+    if kind == "review":
+        mark_invalid_paths(record, root)
+    record.update(diff_sha=current, tool_use_id=pending.get("tool_use_id"), wf_run_id=pending.get("wf_run_id"))
     message = None
 
 
 def apply(r):
-    r["pending_verify"] = None
-    if verdict is not None:
-        r["iterations"] = int(r.get("iterations") or 0) + 1
-        r["verdict"] = dict(verdict, round=r["iterations"])
-    if r.get("pattern") == rs.EPHEMERAL:
+    r["pending_" + kind] = None
+    if record is not None:
+        if kind == "verify":
+            r["iterations"] = int(r.get("iterations") or 0) + 1
+            r["verdict"] = dict(record, round=r["iterations"])
+        else:
+            r["review"] = record
+    # An ephemeral run ends once every workflow it was opened for has reported.
+    if r.get("pattern") in rs.EPHEMERAL and not any(r.get("pending_" + k) for k in rs.EPHEMERAL):
         r["status"] = "ended"
 
 
@@ -93,15 +230,25 @@ try:
 except rs.StateError as e:
     rs.block(str(e))
 
-if verdict is not None:
+if record is not None and kind == "verify":
     n = updated["iterations"]
-    if verdict["verdict"] == "PASS":
+    if record["verdict"] == "PASS":
         message = "Verifier verdict PASS recorded for diff {} (round {}). Any later edit invalidates it.".format(current[:12], n)
     else:
         message = "Verifier verdict FAIL recorded (round {}/{}). Findings: {}".format(
-            n, max_rounds, json.dumps(verdict["findings"]))
-        if verdict.get("coerced"):
+            n, max_rounds, json.dumps(record["findings"]))
+        if record.get("coerced"):
             message += " (The verifier said PASS, but a blocker or major finding makes it FAIL.)"
-        if n >= max_rounds and updated.get("pattern") != rs.EPHEMERAL:
+        if n >= max_rounds and updated.get("pattern") not in rs.EPHEMERAL:
             message += (" max_rounds reached: stop iterating and escalate to the human with these findings.")
+elif record is not None:
+    message = "Review {} recorded for diff {}: {} finding(s) ({} unverified), {} refuted, {} over the cap ({} blocker/major).".format(
+        record["verdict"], current[:12], len(record["findings"]), record["unverified"], len(record["refuted"]),
+        record["capped"], record["capped_blocking"])
+    if record["path_invalid"]:
+        message += " {} finding(s) point to a file:line that does not exist in the repo.".format(record["path_invalid"])
+    if record.get("coerced"):
+        message += " (The result said APPROVE, but a blocker or major finding makes it CHANGES_REQUESTED.)"
+    if record["findings"]:
+        message += " Findings: " + "; ".join(finding_line(f) for f in record["findings"])
 rs.emit_context("UserPromptSubmit", message)

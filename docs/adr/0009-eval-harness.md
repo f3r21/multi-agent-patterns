@@ -26,7 +26,7 @@ Three layers, each covering what the others cannot:
 - **Location.** The eval dir must sit under the plugin root (`--eval-dir` rejects `..`), so suites live in `plugin/evals/`, the default.
 - **Fixtures (mixed).**
   - *Synthetic `textkit`*: a tiny Python package with **visible tests only**, generated inline by each case's `scaffold.sh` (`plugin/evals/smoke/scaffold.sh`). It is used for gates and small-scope behavior. Anything placed in the workspace is visible to the evaluated agent, so the harness has no hidden tests. Hidden and stress cases are part of **Pattern 3's design**: its own evaluator runs them (ADR-0003). They are not an eval mechanism.
-  - *Frozen arxiv-digest snapshot* at commit `2aa954a`, built by `scripts/build-eval-fixtures.sh` with `git archive`. It has no history, which avoids the cross-arm leak described in bake-off-variance.md. It goes to `plugin/evals/fixtures/` (gitignored, never published). The scaffold extracts it and runs `git init` + a base commit. **To verify in M1:** whether a scaffold can read a path outside its case directory. If not, the case copies the tarball in at build time.
+  - *Frozen arxiv-digest snapshot* at commit `2aa954a`, built by `scripts/build-eval-fixtures.sh` with `git archive`. It has no history, which avoids the cross-arm leak described in bake-off-variance.md. It goes to `plugin/evals/fixtures/` (gitignored, never published). The scaffold extracts it and runs `git init` + a base commit. **Verified in M1:** a scaffold can read paths outside its case directory through `$(dirname "$0")`. `review-arxiv/scaffold.sh` reads `../fixtures/`, and `review-arxiv-guided/scaffold.sh` runs `../review-arxiv/scaffold.sh`. The `review-arxiv-listener` smoke ran the first with no infrastructure error.
 - **Cases.** One directory per pattern, `tags: [pattern-N, synthetic|arxiv, fallback?]`. The prompt describes the **task**, never the pattern, because the baseline arm has no plugin. `runs: 3`; model and effort pinned in `execution`.
 - **Graders, and the weakness they inherit (CLAUDE.md rule 2 applied to evals).** The documented way to check a test run is to have the prompt write the outcome to a file and grade that file. The evaluated agent writes that file, so it can be forged. Therefore:
   1. **Primary grader: command bound to its output.** A `regex` with `target: trace` matches a Bash `tool_use` whose `command` **contains** the test runner invocation (`python3 -m unittest`). Any prefix such as `cd … &&` and any flags or targets are allowed, but the command may not contain `echo` or `printf`. The regex captures that call's `id` and requires a `tool_result` with the same `tool_use_id` (backreference `\1`) whose content ends with `Ran N tests in Xs` followed by `OK` (optionally `OK (skipped=…)`). The M0 smoke run confirmed that `trace` includes tool results (see Evidence).
@@ -45,13 +45,30 @@ Three layers, each covering what the others cannot:
   5. **Tests untouched.** A `regex` with `match: not_contains` on `trace` rejects any `Edit`, `Write`, `MultiEdit` or `NotebookEdit` call whose `file_path` or `notebook_path` is under `tests/`. **Known gap:** writes through Bash (`sed -i`, `>`, `tee`, `python -c`) are not tool-specific inputs, so this grader does not see them. Grepping Bash commands for `tests/` would be too broad, because running the tests also names that path. The `llm` judge's rubric must flag Bash writes to test files. The hidden cases of Pattern 3's own evaluator (ADR-0003) are the defence inside the plugin.
   5. Indicators with `arm: with-only` (`tool_used: Skill` or `Workflow`) show the plugin fired; they do not score.
 - **Pass criterion per pattern (v1).** Report Δ with spread: mean ± standard deviation of each arm, from `--json`. A pattern beats the baseline only if **Δ exceeds the observed spread of the W/OUT arm**; Δ > 0 is not enough. If 3 runs do not separate the arms, raise runs for that pattern instead of declaring a winner (ties go to the control, as in bake-off-variance.md).
+- **Mechanics cases vs quality cases.**
+  - A *quality* case describes the task, never the pattern, and measures Δ against the baseline.
+  - A *mechanics* case (`tags: [pattern-N, mechanics]`) names the plugin's workflow or skill in the prompt, to check the infrastructure: the workflow launches, its result arrives, the hooks fire. The baseline arm cannot follow that prompt, so a mechanics case **does not measure Δ**. Run it with `--ablation none` and never count it toward the pass criterion.
+- **Calibrate → freeze → measure.** A quality case is tuned against the **baseline arm only**:
+  1. **Calibrate.** Run the case with `--runs 1` and read only the W/OUT arm. If the baseline already gets every grader, make the case harder, then repeat. The WITH arm's results are never looked at while tuning: a case tuned until the plugin wins measures the tuning, not the plugin.
+  2. **Freeze.** Commit the case (prompt, scaffold, graders) before any run that measures Δ.
+  3. **Measure.** Run `runs: 3` (or more) on the frozen commit and report Δ against it. Changing the case afterwards restarts at step 1, and the earlier Δ no longer applies.
+- **Ceiling exit.** Hardening a case is bounded. If a quality case still sits at the capability ceiling on the baseline after one round of hardening, that is recorded as a **result**, not as a reason to keep hardening: "at this diff size, one agent reviews as well as the pattern". The pattern is then measured on other axes, from the same runs:
+  - **False positives:** blocker/major findings that match no planted defect and no real defect, plus decoys reported as real.
+  - **Run-to-run consistency:** the spread of the score, and which planted defects each run finds.
+  - **Cost:** USD per detected planted defect.
+
+  A pattern that ties on detection can still win on these axes, and the report says which axis it won on. Hardening a case without bound until the plugin wins measures the hardening, not the plugin.
+- **One grader per expected detection.** When a case plants several defects, each gets its own grader, and the grader credits detection whatever agent or dimension reported it. Every defect must break an explicit sentence of the prompt's request, so the `llm` judge grades against the request and never has to argue about the spec.
 - **Budget (Max 5x).** Evals always run **per pattern** and always with a cost cap:
 
   ```bash
-  claude plugin eval ./plugin --tag pattern-N --scaffold --max-cost-usd 5 --json plugin/evals/results/pattern-N.json
+  claude plugin eval ./plugin --tag pattern-N --scaffold --allow-tools Bash Workflow Read Grep Glob --keep-temp --max-cost-usd 5 --json plugin/evals/results/pattern-N.json
   ```
 
-  The default cap is USD 5 per pattern, raised explicitly when runs are raised. `--trust-plugin` and `--allow-tools Bash Edit Write` are added only for cases that need them.
+  The default cap is USD 5 per pattern, raised explicitly when runs are raised.
+  - **Tool grants.** A case's `allowed_tools` does not grant anything by itself. The run's permission mode is `dontAsk`, and in the M1 mechanics run the workflow subagents got `permission_denied` on `Read`. So every workflow case passes `--allow-tools Bash Workflow Read Grep Glob`.
+  - Cases that edit code add `Edit Write`. `--trust-plugin` is added only where needed.
+  - Mechanics cases add `--ablation none`.
 
 ### M0 skeleton
 - `plugin/evals/smoke/` (`case.yaml` + `scaffold.sh`): fix one bug in `textkit/slug.py`, run the tests last with `tee test-result.txt`. Graders: `tool_used` (the test command ran), `regex` on the result file, `tests-pass-in-tool-output` (item 1), and `tests-untouched` (item 5). Both trace regexes were checked with Node: `tests-pass-in-tool-output` against the 15 variants in item 1, and `tests-untouched` against Write, MultiEdit and NotebookEdit on `tests/`. The plugin has no components yet, so WITH ≈ W/OUT. The smoke case validates the pipeline, not quality.
@@ -85,6 +102,46 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
   - All 4 graders passed in both arms: WITH 1.00 (3 turns) and W/OUT 1.00 (4 turns), **Δ = 0**.
   - Total cost USD 0.19.
   - This is the empty-plugin check required after any grader change, and it passed. The layer (a) pipeline is validated: plugin resolution, scaffold, baseline arm, trace graders bound to tool output, JSON report.
+
+- **Pattern 5 smoke (2026-12-01T21:23Z, Claude Code v2.1.333, `--runs 1`, `--keep-temp`, first `plugin/evals/review/` case, `results/pattern-5-smoke.json`):**
+  - WITH 1.00 and W/OUT 1.00, **Δ = 0**. Cost USD 0.42, 70 s.
+  - **In the WITH arm, `review-workflow-used` = 0.** The plugin was loaded, the `Workflow` tool was available and `multi-agent-patterns:review` was listed. The model still reviewed alone with 6 Bash calls. The trace has no `<task-notification>`, so the run did not show whether a background workflow returns its result under `claude -p`. That question moved to the `review-mechanics` case.
+  - **The baseline solved the case perfectly.** It found the collision and refuted the decoy, so the case sat at the capability ceiling (SCOPE.md §3.1) and could not show any gain. The case was replaced by a harder one, and that replacement is the reason for *Calibrate → freeze → measure*.
+  - The WITH arm wrote a stray `hello-world.md` into the repo through Bash, after a failed `mktemp`, then deleted it. `code-untouched` cannot see this, which is the known Bash gap of item 5.
+  - Follow-up: the `description`/`whenToUse` of `review.js` were rewritten to match requests like "review these changes".
+
+- **Pattern 5 mechanics run (2026-12-01T21:43Z, v2.1.333, `--ablation none --runs 1`, `results/pattern-5-mechanics.json`, trace `e-XkI2Gg`):**
+  - `workflow-launched`, `run-opened` and `verdict-line` passed. The first `result-arrived` grader failed, and it was the grader that was wrong, not the run.
+  - **Under `claude -p` the workflow runs in the background, and the session waits for it.** Both `Workflow` calls returned `async_launched`. Each completion produced a `system` `task_notification` event, then a new turn. The report's "1 turn" is the last `result` only.
+  - **In the eval trace, the notification is a `{"type":"system","subtype":"task_notification","tool_use_id",…,"status"}` event without the result.** The `<task-notification>` text with `<result>` appears only in the session transcript. The grader now binds the `Workflow` call's id to that event. Checked with Node: it matches the real trace, and misses with no notification, status `failed`, another `tool_use_id` or another workflow.
+  - **The `<result>` in the notification is cut at about 8000 characters** (`... (truncated N chars, full result in <output-file>)`). The first review result (8247 characters) did not parse, so the hook rejected it as off-schema, and the model relaunched the review. The second result (7366 characters) was recorded. Both full results pass `valid_review()`. Fix in ADR-0001/0005: the workflows clip text fields, and the hook falls back to the workflow record.
+  - Workflow subagents got `permission_denied` on `Read` (`dontAsk`), hence the tool grants above.
+  - A reviewer reported a file outside the repo (`/private/tmp/e-…/tests/test_notes.py`), and the verifier confirmed it. Fix in ADR-0005: `path_invalid`.
+
+- **Pattern 5 calibration of `review-textkit-notes` (2026-12-01, `--runs 1`, `results/pattern-5-calibrate.json`). Only the W/OUT arm was read**, and its WITH arm was never opened:
+  - W/OUT: 3/3 runs scored 1.0. Each run found all 3 defects and confirmed 0 decoys, at USD 0.17 and 3 turns per run, with 2 Bash calls.
+  - **The judge was not lenient.** Every run cited the exact lines (the `.lower()` comparison at 30, the `..` guard at 47–49, `_note_base` at 54–55 used at 60), and reproduced each defect by running code. It also found two real defects that were not planted (CRLF bodies, 0600 file mode).
+  - **This is evidence of the capability ceiling (SCOPE.md §3.1).** A ~75-line, one-file change is within what one agent reviews completely, so the case cannot show a gain for Pattern 5. The case is not frozen. It stays as a cheap regression check of the review pipeline, and it does not count toward the pass criterion.
+  - Next: `review-arxiv-listener`, a ~500-line change across 8 files of the frozen arxiv-digest snapshot. It tests the hypothesis that the pattern pays off when the diff saturates one agent. If it also sits at the ceiling after one round of hardening, *Ceiling exit* applies.
+
+- **Pattern 5 mechanics, second run (2026-12-01T22:04Z, `results/pattern-5-mechanics-2.json`, after clipping the result, adding the record fallback and granting the tools):**
+  - All 4 graders passed, and `Workflow` was called **once**.
+  - No `permission_denied` appeared. The hook recorded the review at its first notification ("Review CHANGES_REQUESTED recorded").
+  - The result measured 4367 characters, inside the notification limit.
+  - The review pipeline is validated end to end under `claude -p`.
+- **Pattern 5 smoke of `review-arxiv-listener` (2026-12-01T22:42Z, v2.1.334, `--runs 1`, `results/pattern-5-arxiv-smoke.json`).** Only the W/OUT arm and the WITH arm's with-only indicator were read.
+  - **Second capability ceiling.** On a 511-line change across 8 files, W/OUT scored 1.0: all 3 planted defects found and 0 decoys reported, at USD 0.31 and 5 turns. Together with `review-textkit-notes`, that makes one round of hardening (≈75 → 511 lines, 1 → 8 files) with the baseline still at the ceiling. **Ceiling exit applies to Pattern 5 detection:** the result is recorded, and the pattern is measured on the other axes.
+  - **Discovery finding.** The WITH arm called `Workflow` 0 times, even with the rewritten `description`/`whenToUse`. Across three runs on two cases, the model never chose `/review` on its own for a "review this change" request. A plugin workflow is not discovered from its description alone, so the pattern needs an explicit trigger: a user instruction, a skill, or the decision-tree skill (M4).
+  - Next: `review-arxiv-listener-guided` adds "If a code-review workflow is available, use it". It is run with `--disallow-tools Skill` so that neither arm can reach Claude Code's built-in `code-review` skill. Report it with `scripts/eval_axes.py` (per-defect detection rate across runs, runs that report a decoy, USD per detected defect).
+
+- **Pattern 5 guided measurement (2026-12-01T22:50Z, v2.1.334, `--runs 3`, `--disallow-tools Skill`, frozen case `review-arxiv-listener-guided`, `results/pattern-5-arxiv-guided.json`, `scripts/eval_axes.py`):**
+  - Both arms scored 1.0 ± 0. Each detected 3/3 defects in every run and reported a decoy in 0/3 runs.
+  - **Plugin usage:** `runs_using_review_workflow` = 0/3 and **`runs_using_plugin_agents` = 2/3** in WITH (0/3 in W/OUT). Even with "If a code-review workflow is available, use it", the model never launched the workflow. In 2 runs it built an ad hoc Pattern 5: it spawned the plugin's 3 specialist reviewers with the `Agent` tool, reviewed the diff itself as well, and merged the reports.
+  - **Cost:** WITH USD 1.66 vs W/OUT 0.85, which is USD 0.184 vs 0.094 per detected defect. The difference is behavior, not fixed overhead:
+    - The plugin adds about 500–600 prompt tokens (≈2.5% of the first call, mostly cache reads, < USD 0.01 per run), and its hooks injected no context, because no run was open.
+    - The two ad hoc runs cost USD 0.76 and 0.61. Sonnet reviewers cost about 0.185 each run, and the lead's cache reads were 341k–358k tokens against about 165k. The WITH run that reviewed alone cost 0.279, against a W/OUT mean of 0.278.
+  - `eval_axes.py` now reports `runs_using_plugin_agents` (an `Agent` call with `subagent_type` `multi-agent-patterns:*`, read from the kept trace), so ad hoc use stays visible.
+  - **Conclusion:** a generic instruction does not activate the pattern. Only naming the workflow does: `review-mechanics` launched it and the guided case did not. Measuring Pattern 5 quality is **pending an explicit trigger** (the M4 decision-tree skill, or a review skill), and is not repeated before that exists.
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.

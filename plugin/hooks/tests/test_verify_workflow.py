@@ -53,3 +53,10 @@ class VerifyWorkflowTest(unittest.TestCase):
 
     def test_no_verdict_throws(self):
         self.assertIn("no verdict", self.run_workflow(None)["error"])
+
+    def test_long_issue_is_clipped_like_the_journal_check(self):
+        from lib.journal import clipped_findings
+        raw = [dict(self.finding("nit"), issue="\U0001F600" * 1000)]
+        out = self.run_workflow({"verdict": "PASS", "findings": raw})
+        self.assertEqual(len(out["findings"][0]["issue"]), 400)
+        self.assertEqual(out["findings"], clipped_findings(raw))

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Start a pattern run (ADR-0008 §2) and capture the diff hash before /verify runs (ADR-0001).
+"""Start a pattern run (ADR-0008 §2) and capture the diff hash before /verify or /review runs
+(ADR-0001, ADR-0005).
 
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
@@ -22,8 +23,8 @@ else:
 if not name.startswith(rs.PREFIX):
     sys.exit(0)
 short = name[len(rs.PREFIX):]
-# A typed /verify cannot bind a tool_use_id, so only the Workflow tool call opens a verify run.
-if short == rs.EPHEMERAL and event == "UserPromptExpansion":
+# A typed /verify or /review cannot bind a tool_use_id, so only the Workflow tool call opens its run.
+if short in rs.EPHEMERAL and event == "UserPromptExpansion":
     sys.exit(0)
 
 root, sid = rs.project_root(payload), payload.get("session_id")
@@ -32,18 +33,18 @@ notes = []
 try:
     if run is None:
         rs.start(root, sid, short, payload.get("cwd"))
-        if short != rs.EPHEMERAL:
+        if short not in rs.EPHEMERAL:
             notes.append(
                 "Pattern run '{}' started (run_id {}). Hook gates are active for this session. "
                 "When the pattern is done, end the run with: {}".format(
                     short, sid, rs.run_ctl_command("end", "--session", sid)))
-    elif run.get("pattern") == rs.EPHEMERAL and short != rs.EPHEMERAL:
-        # A real pattern takes over an ephemeral verify run.
+    elif run.get("pattern") in rs.EPHEMERAL and short not in rs.EPHEMERAL:
+        # A real pattern takes over an ephemeral verify/review run.
         rs.update(root, sid, lambda r: r.update(pattern=short))
-    if short == rs.EPHEMERAL and event == "PreToolUse":
+    if short in rs.EPHEMERAL and event == "PreToolUse":
         sha = diff_hash(root)
-        rs.update(root, sid, lambda r: r.update(pending_verify={
-            "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}))
+        rs.update(root, sid, lambda r: r.update({"pending_" + short: {
+            "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}}))
 except rs.StateError as e:
     rs.block(str(e))
 if notes:

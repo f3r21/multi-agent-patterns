@@ -15,7 +15,7 @@ BLOCKS = ("<original_task>", "<decisions>")
 
 payload = rs.read_payload()
 run = rs.guarded_run(payload)
-if run is None or run.get("pattern") == rs.EPHEMERAL:
+if run is None or run.get("pattern") in rs.EPHEMERAL:
     sys.exit(0)
 if payload.get("hook_event_name") == "TaskCreated":
     text, what = payload.get("task_description") or "", "task description"
