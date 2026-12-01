@@ -1,0 +1,28 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Workflow",
+  "tool_input": {
+    "name": "multi-agent-patterns:verify",
+    "args": {
+      "original_task": "Implement slugify in textkit/slug.py so all tests pass."
+    }
+  },
+  "tool_response": {
+    "status": "async_launched",
+    "taskId": "wfixture01",
+    "taskType": "local_workflow",
+    "workflowName": "multi-agent-patterns:verify",
+    "runId": "wf_fixture-0001",
+    "transcriptDir": "/home/user/.claude/projects/fixture/workflows/wf_fixture-0001",
+    "scriptPath": "/home/user/.claude/projects/fixture/workflows/wf_fixture-0001/script.js"
+  },
+  "tool_use_id": "toolu_fixture_06"
+}

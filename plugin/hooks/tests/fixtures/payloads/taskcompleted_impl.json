@@ -1,0 +1,14 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "agent_id": "alane-a-0000000000000001",
+  "agent_type": "lane-a",
+  "hook_event_name": "TaskCompleted",
+  "task_id": "2",
+  "task_subject": "[IMPL] Implement slugify in textkit/slug.py",
+  "task_description": "<original_task>Implement slugify in textkit/slug.py so all tests pass.</original_task>\n<decisions>\n- Keep the public signature slugify(text: str) -> str.\n</decisions>\nImplement slugify.",
+  "teammate_name": "lane-a",
+  "team_name": "session-00000000"
+}

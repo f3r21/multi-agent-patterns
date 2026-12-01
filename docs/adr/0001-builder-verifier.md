@@ -15,6 +15,10 @@ Every verification round uses a **fresh** verifier that never saw the builder's 
 
 **Carrier 1 is viable (M1 spike, `docs/research/m1-spike-results.md` Q3).** `PostToolUse(Workflow)` fires at launch with `status: "async_launched"` (`taskId`, `runId`, `transcriptDir`) and no result. The final result arrives as a `UserPromptSubmit` whose `prompt` is a `<task-notification>` carrying `<tool-use-id>`, `<task-id>`, `<status>` and `<result>{json}</result>`. The verdict hook listens there. Carrier 2 is only for agent teams; its `SubagentStop` hook must filter on `agent_type`, because internal agents also stop with `agent_type: ""`.
 
+**M1 implementation.** Only carrier 1 ships in M1, and carrier 2 is deferred. Inside an agent team, the lead launches `/verify` through the Workflow tool (teams-lab T6 showed a lead can launch workflows).
+- When `/verify` is launched outside a pattern run, the launch hook opens an ephemeral run (`pattern: verify`) to hold `pending_verify`. The verdict hook ends that run once it has recorded the verdict.
+- A typed `/multi-agent-patterns:verify` may not go through `PreToolUse(Workflow)`; still to be confirmed interactively. In that case no `pending_verify` exists and the verdict is reported but not persisted. The `build-verify` skill therefore launches it through the Workflow tool.
+
 The loop has `max_rounds` (default 3). After that, it stops and escalates to the human with the last findings.
 
 ## Enforcement
@@ -24,8 +28,13 @@ The loop has `max_rounds` (default 3). After that, it stops and escalates to the
   - `<status>` is `completed`.
   - The `<result>` validates against the verdict schema.
 - **Any other notification is ignored.** A notification typed by a person has the same keys as a real one, and only the tool-use-id match separates them. For extra assurance, the hook can cross-check `<transcript_dir>/journal.jsonl`.
+- **No PASS with a blocker or major finding.** The rule is enforced in code twice, not only in the verifier prompt. `verify.js` turns such a PASS into FAIL with `coerced: true`. `on_verdict.py` applies the same rule to any result, in case it did not come through `verify.js`. Tests: `test_verify_workflow.py` (Node, stubbed agent) and `test_verify.py`.
 - **Hash recheck.** The hook then recomputes the hash. If it differs from `pending_verify.diff_sha`, the code changed during verification and the verdict is discarded.
 - **Completion gate.** `TaskCompleted` on an `[IMPL]` task exits 2 unless the stored verdict is PASS **and** its hash equals the current hash. Any later edit invalidates the PASS (`Stale verdict`).
+- **Journal cross-check (M1).** `TaskCompleted` also requires the stored PASS to match the **latest** verifier result in the workflow journal, at `<dir of transcript_path>/<session_id>/subagents/workflows/<wf_run_id>/journal.jsonl` (format observed in v2.1.333).
+  - The match covers `wf_run_id`, `sessionId`, `verdict` and `findings`. The verifier is found by its agent label `verifier`.
+  - The path is derived from the payload, not from run state. The journal sits outside the project tree, so a PASS written into `.team/` through Bash with no real verifier run behind it is rejected, and so is one that overrides a later FAIL.
+  - Limits: the journal does not record the diff (see the ADR-0008 hardening notes). After an adopt, the fork must verify again, because its journals live under the new `session_id`.
 - The verifier has no Edit or Write tool. Its Bash access is needed for `git diff` and tests; a Bash write to `.team/` is blocked by ADR-0008 §6, and a forged verdict still fails the hash check.
 
 ## MAST failure modes addressed
@@ -39,6 +48,13 @@ teams-lab (`docs/research/teams-lab-results.md`):
 - T2: lanes stayed blocked until a PASS existed. The lab verifier wrote `verdict.json` itself (probably via Bash), which is what this ADR removes.
 - T4c: the gate rejected a PASS from an earlier diff (`Stale verdict: 6c8a083c5c3a → a33bbd4f2f41`); a new verifier unblocked the close.
 - T4b: the lead launched the verifier before closing.
+
+M1 interactive test (`docs/research/m1-interactive-test.md`):
+- **Stale verdict worked.** An edit after the PASS blocked `TaskCompleted`.
+- **A false negative.** The verifier ran the tests, so Python wrote untracked `__pycache__/*.pyc` in a fixture with no `.gitignore`. The diff hash changed, and the verdict was discarded as "the code changed during verification".
+  - Fix: `diff_hash` now skips the generated artifacts listed in `plugin/hooks/config.json` `hash_exclude` (`__pycache__/`, `*.pyc`, tool caches, `node_modules/`, `.DS_Store`, `.coverage`). The exclusion applies both to untracked files and to the `git diff` pathspec.
+  - Untracked files are **not** ignored wholesale: a new source file from the builder must change the hash. Ignoring all of them is the `_capture_diff` bug of Antigravity v1.2.0.
+  - Regression tests: `plugin/hooks/tests/test_diff_hash.py`.
 
 m1-spike (`docs/research/m1-spike-results.md`, Q3): two runs of a one-agent workflow. A marker that exists only in the script's `return` appeared in the `<task-notification>` `UserPromptSubmit`. The marker was not in `SubagentStop`, which has no `last_assistant_message` for schema agents, or in `Notification`, which never fired `agent_completed`.
 

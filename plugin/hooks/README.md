@@ -1,6 +1,32 @@
 # hooks/
 
-`hooks.json` is intentionally NOT created yet. Plugin hooks load in every session that has the
-plugin enabled, so the gates (TaskCreated, PreToolUse ownership, TaskCompleted) must first be
-scoped so they only fire inside a pattern run (M1). The proven prototypes live in
-`prototypes/teams-lab/hooks/`.
+The enforcement layer (ADR-0008). Plugin hooks load in every session, so **every gate is a no-op
+unless this session has an active pattern run** in `<project>/.team/runs/<session_id>.json`.
+A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. A run older than
+`ttl_hours` (`config.json`) is ignored, so a crashed run fails open for ordinary work.
+
+| Event (matcher) | Script | Role |
+|---|---|---|
+| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run. For `verify`, store `pending_verify = {tool_use_id, diff_sha}` |
+| `PostToolUse` (`Workflow`) | `on_workflow_launched.py` | Add `task_id` / `run_id` / `transcript_dir` to `pending_verify` |
+| `UserPromptSubmit` | `on_verdict.py` | Persist the `/verify` verdict from its `<task-notification>` (the only verdict writer) |
+| `PreToolUse` (`Agent`), `TaskCreated` | `gate_handoff.py` | Pattern 6: `<original_task>` + `<decisions>` in every handoff |
+| `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `gate_control_files.py` | Edit/Write into `.team/` blocked for everyone; only the lead may run `run_ctl.py`. The Bash part is a **textual heuristic** (see below) |
+| `TaskCompleted` | `gate_task_completed.py` | Pattern 1: `[IMPL]` needs a PASS bound to the current diff hash and matching the latest verifier result in the workflow journal |
+| `SessionStart` | `on_session_start.py` | On fork/resume, suggest `run_ctl adopt` for a parent's live run |
+| `SessionEnd` | `on_session_end.py` | End the run (does not fire on a crash; the TTL covers that) |
+
+- `lib/run_state.py`: the run state API (`guarded_run`, `start`, `update`, `end`, `adopt`), with `flock` and atomic writes.
+- `lib/diff_hash.py`: hash of tracked diff vs `HEAD` + untracked files. It ignores `.team/`, `.claude/` and the generated artifacts in `config.json` `hash_exclude`, so running tests does not invalidate a verdict. New source files still count.
+- `lib/journal.py`: finds the latest verifier result in the session's workflow journals.
+- `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`). It cannot write verdicts.
+- One script per event, because hooks matching the same event run concurrently.
+- No environment variables for configuration. Paths come from the payload or `CLAUDE_PROJECT_DIR`, and tunables come from `config.json`.
+
+**Limits of the Bash check.** `gate_control_files.py` blocks Bash commands that contain the literal
+string `.team`. That stops shortcuts, not an adversarial agent: a command that builds the path
+(`'.'+'team'`, `${D}am`, globs, `base64 -d`) passes, and the known bypasses are kept as tests
+that expect exit 0. The verdict does not depend on this check: the diff-hash recheck and the
+journal cross-check at `TaskCompleted` do (`lib/journal.py`). The real protection is the sandbox's `sandbox.filesystem.denyWrite`, which a plugin cannot ship. It is an M2 spike (ADR-0008).
+
+Pattern 2 ownership (lanes, `git status` backstop) arrives in M2 (ADR-0002).

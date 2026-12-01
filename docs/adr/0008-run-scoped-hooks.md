@@ -43,12 +43,56 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
      - Not yet observed: a fork after a run has started, and `--continue`.
 4. **Common guard.** Every gate starts with `run = active_run(payload)`. No active run for this `session_id` → exit 0 immediately. Inside a run, an unparseable payload or state file → exit 2 (fail closed).
 5. **Ownership without an agent-written `owners.json`** (answers SCOPE.md §9 Q1). `PreToolUse(Agent)` reads `name` and the `<lane_scope>` block of the spawn prompt and records `owners[name]`. If the new scope overlaps an existing lane, exit 2, so disjointness is validated before the lane starts. The Edit/Write gate then looks up `owners[agent_type]`.
-6. **Control files are protected.** During a run, `PreToolUse` on Edit/Write blocks `.team/**` for every agent. `PreToolUse(Bash)` blocks commands that mention `.team/` for teammates (any payload with `agent_type`). This Bash check is a heuristic and a known gap; verdict integrity rests on the hook recomputing the diff hash (ADR-0001), not on the file being unreachable.
+6. **Control files are protected.** During a run, `PreToolUse` on Edit/Write blocks `.team/**` for every agent, the lead included. `PreToolUse(Bash)` blocks any command that mentions `.team` for **every** agent, the lead included: in single-agent mode the lead is the builder and could otherwise `echo` its own PASS.
+   - The only exception is the lead running `run_ctl.py` with `end`, `adopt` or `status`, as one plain invocation with no shell operators (`;`, `&`, `|`, `>`, `<`, `` ` ``, `$(`).
+   - Teammates (any payload with `agent_type`) may not run `run_ctl` at all, so a lane cannot end the run that gates it.
+   - `run_ctl` has no subcommand that writes a verdict. Only `on_verdict.py` persists verdicts.
+   - **The Bash check is textual and only a heuristic.** It is defence in depth against shortcuts, not against an adversarial agent. It matches the literal string `.team`, so any command that builds the path indirectly passes. Verified bypasses with an active run, all exit 0, kept as documented tests in `plugin/hooks/tests/test_control_files.py`:
+     - `python3 -c "open('.'+'team/runs/S1.json','w')"`
+     - `D=.te; cp … ${D}am/runs/S1.json`
+     - `cd .t*m/runs && cp …`
+     - `tee "$(echo LnRlYW0= | base64 -d)/runs/…"`
+
+     No textual rule can close this gap, because a shell can compute any path. Verdict integrity therefore cannot rest on `.team/` being unreachable from Bash. What it rests on today: the diff-hash recheck (ADR-0001), and the journal cross-check at `TaskCompleted` (ADR-0001), which reads a file outside the project tree. The real protection for `.team/` is an OS-level deny (see *Hardening for M2*).
 7. **No configuration through environment variables.**
    - Hooks get every path from the payload (`cwd`, `session_id`, `transcript_path`), `CLAUDE_PROJECT_DIR` or `CLAUDE_PLUGIN_ROOT`.
    - A variable exported in the user's shell does not reach hooks in daemon-launched sessions.
    - Any tunable value (TTL, `max_rounds`) lives in a plugin file or in the run state.
-8. **Layout for M1:** `plugin/hooks/hooks.json`, `plugin/hooks/lib/run_state.py` (`active_run`, `start`, `end`, `adopt`, atomic writes), and the gates ported from `prototypes/teams-lab/hooks/` (`diff_hash.py`, `gate_task_created.py`, `gate_ownership.py`, `gate_task_completed.py`). Unit tests use synthetic payloads in the real format (ADR-0009, layer b).
+8. **Implementation notes (M1).**
+   - **One script per event.** Hooks that match the same event run concurrently, so a single script per event keeps the order deterministic (for example, start the run, then record `pending_verify`). Every read-modify-write of a run file holds an `flock` and writes atomically (temp file + `os.replace`).
+   - **`run_id` = the `session_id` at start.** It stays stable after an adopt, which re-keys only the file.
+   - **How the lead learns its `session_id`.** Bash does not expose the session id. The start hook and the fork hook inject the exact `run_ctl … --session <id>` command through `additionalContext`.
+   - **Ownership is deferred to M2** (ADR-0002). M1 keeps `owners: {}` in the state, and the Edit/Write gate only protects `.team/**`.
+   - **Tunables** (`ttl_hours`, `max_rounds`) live in `plugin/hooks/config.json`.
+9. **Layout for M1:** `plugin/hooks/hooks.json`, `plugin/hooks/config.json`, `plugin/hooks/lib/run_state.py` (`guarded_run`, `start`, `update`, `end`, `adopt`, atomic writes), `plugin/hooks/lib/diff_hash.py`, `plugin/hooks/run_ctl.py`, and one script per event (see `plugin/hooks/README.md`). The gates are ported from `prototypes/teams-lab/hooks/`: `gate_handoff.py` (from `gate_task_created.py`) and `gate_task_completed.py`. `gate_ownership.py` waits for M2. Unit tests use synthetic payloads in the real format (ADR-0009, layer b).
+
+## Hardening for M2 (known gaps)
+- **Back-to-back runs in one session share `run_id` and overwrite each other** (observed in the M1 interactive test). `run_id` = `session_id`, and `start` replaces the ended state file of the previous run, so that run's verdict and iterations are lost. Each run should get its own id, e.g. `<session_id>-<n>`, or the file should be archived on `end`. Any lookup keyed by `session_id` (the gates, adopt) must keep pointing at the live run.
+- **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash.
+- **OS-level deny for `.team/` (proposed real protection; spike in M2).** The Claude Code Bash sandbox can deny writes to a path inside the project, which closes the textual gap of §6. The documentation (code.claude.com/docs/en/sandboxing, /settings, /permissions, /plugins/manifest-reference, /workflows, read 2026-12-01) says:
+  - **The setting.** `sandbox.filesystem.denyWrite` blocks sandboxed commands from writing to specific paths. Writes inside the working directory are otherwise allowed. In project settings, relative paths resolve to the project root.
+  - **Edit deny rules are not enough.** Permission rules such as `Edit(.team/**)` do not cover "a Python or Node script that opens files itself". Only the sandbox enforces at the OS level.
+  - **Hooks keep write access.** "Command hooks … run with your full access", outside the sandbox, so the hooks can still write `.team/`.
+  - **Every agent is covered.** Subagents use "the same sandbox configuration", and workflow agents get "the same permission checks and sandboxing as any other tool call". For in-process teammates, the docs say only that they run under the lead's allow/deny rules. Split-pane teammates are not documented.
+  - **The escape hatch can be closed.** The model may retry a denied command with `dangerouslyDisableSandbox` unless `allowUnsandboxedCommands: false` is set. `excludedCommands` runs outside the sandbox, and the docs do not say that setting disables it.
+  - **Limits.** The sandbox is off by default. It runs on macOS, Linux and WSL2, not on native Windows.
+  - **A plugin cannot ship these settings.** The manifest has no settings, sandbox or permissions key, so the config has to live in the project's `.claude/settings.json`, or in managed settings.
+  - Supporting evidence: the sandbox of the session that built M1 already denies writes inside the working directory (`denyWithinAllow` on `.claude/settings.json`).
+
+  **Spike for M2.** In a project with `sandbox.enabled: true`, `allowUnsandboxedCommands: false` and `sandbox.filesystem.denyWrite: [".team"]`:
+  1. Rerun the four bypasses from §6. Each should fail with EPERM.
+  2. Confirm that the hooks still write `.team/runs/`.
+  3. Confirm that `denyWrite` takes a directory, and whether it accepts globs.
+  4. Check the same with in-process teammates, split-pane teammates and workflow agents.
+  5. Check whether `excludedCommands` can reopen the path.
+
+  If the spike holds, `on_run_entry.py` reads the effective project settings at start. It warns, or refuses in a strict mode, when the deny is missing. The `build-verify` skill documents the settings snippet.
+- **The journal check does not bind the diff.** `TaskCompleted` confirms that the stored PASS is the latest verifier result in the workflow journal (ADR-0001), which is outside the project tree. A Bash-forged PASS with no verifier run behind it fails. Two gaps remain:
+  - The journal does not record the diff, so an agent that edits after a real PASS and also forges `diff_sha` in `.team/` still passes.
+  - Without the sandbox, `~/.claude/projects/` is writable too.
+
+  M2 option: have the `PreToolUse(Workflow)` hook inject `diff_sha` into the workflow `args` (`updatedInput`, support for the Workflow tool to be confirmed), so that the verifier's result in the journal carries it.
+- **Pre-run forgery.** Outside a run, no gate protects `.team/`, so an agent could plant `.team/runs/<session_id>.json` before the run starts. This needs the session id, which is exposed only after `start`. `start` refuses when an active marker already exists, which makes the forgery visible instead of silent.
 
 ## Enforcement
 This ADR is the enforcement layer itself. What agents can write: their own files inside their lane. What they cannot: `.team/runs/*` (hook-only), their verdict (hook-persisted), their ownership (derived from the spawn).
