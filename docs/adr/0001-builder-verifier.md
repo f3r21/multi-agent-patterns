@@ -13,13 +13,18 @@ Every verification round uses a **fresh** verifier that never saw the builder's 
 1. **Preferred: workflow `/verify`.** One subagent with a `schema` that forces `{verdict: "PASS"|"FAIL", findings: [{file, line, severity, issue}]}`. The verdict is structured output, so the format is guaranteed by code. It works the same with or without agent teams.
 2. **Fallback: `verifier` teammate.** A hook on `SubagentStop`/`TeammateIdle` reads the verifier's final message (or `agent_transcript_path`) and extracts a JSON verdict block.
 
-**M1 spike (blocking the choice):** workflows run in the background, so `PostToolUse(Workflow)` may fire at launch with no verdict in it. Determine which event and payload carry the workflow's final result. If no hook can see it, carrier 2 becomes the default.
+**Carrier 1 is viable (M1 spike, `docs/research/m1-spike-results.md` Q3).** `PostToolUse(Workflow)` fires at launch with `status: "async_launched"` (`taskId`, `runId`, `transcriptDir`) and no result. The final result arrives as a `UserPromptSubmit` whose `prompt` is a `<task-notification>` carrying `<tool-use-id>`, `<task-id>`, `<status>` and `<result>{json}</result>`. The verdict hook listens there. Carrier 2 is only for agent teams; its `SubagentStop` hook must filter on `agent_type`, because internal agents also stop with `agent_type: ""`.
 
 The loop has `max_rounds` (default 3). After that, it stops and escalates to the human with the last findings.
 
 ## Enforcement
-- **Hash captured before verifying.** `PreToolUse` on the Workflow/Agent call that launches the verifier computes the diff hash (tracked diff vs `HEAD` + untracked files, as in `prototypes/teams-lab/hooks/diff_hash.py`) and stores `pending_verify: {diff_sha}` in the run state (ADR-0008).
-- **Verdict persisted by a hook, never by the verifier** (CLAUDE.md rule 2). The hook that receives the verdict recomputes the hash. If it differs from `pending_verify.diff_sha`, the code changed during verification and the verdict is discarded.
+- **Hash captured before verifying.** `PreToolUse` on the Workflow/Agent call that launches the verifier computes the diff hash (tracked diff vs `HEAD` + untracked files, as in `prototypes/teams-lab/hooks/diff_hash.py`). It stores `pending_verify: {tool_use_id, diff_sha}` in the run state (ADR-0008). `PostToolUse(Workflow)` adds `task_id`, `run_id` and `transcript_dir` to that entry.
+- **Verdict persisted by a hook, never by the verifier** (CLAUDE.md rule 2). A `UserPromptSubmit` hook parses `<task-notification>` and accepts the `<result>` only when all of these hold:
+  - `<tool-use-id>` matches `pending_verify.tool_use_id`. The `tool_use_id` is the binding key because it is known before launch; `<task-id>` must also match `task_id`.
+  - `<status>` is `completed`.
+  - The `<result>` validates against the verdict schema.
+- **Any other notification is ignored.** A notification typed by a person has the same keys as a real one, and only the tool-use-id match separates them. For extra assurance, the hook can cross-check `<transcript_dir>/journal.jsonl`.
+- **Hash recheck.** The hook then recomputes the hash. If it differs from `pending_verify.diff_sha`, the code changed during verification and the verdict is discarded.
 - **Completion gate.** `TaskCompleted` on an `[IMPL]` task exits 2 unless the stored verdict is PASS **and** its hash equals the current hash. Any later edit invalidates the PASS (`Stale verdict`).
 - The verifier has no Edit or Write tool. Its Bash access is needed for `git diff` and tests; a Bash write to `.team/` is blocked by ADR-0008 §6, and a forged verdict still fails the hash check.
 
@@ -34,6 +39,8 @@ teams-lab (`docs/research/teams-lab-results.md`):
 - T2: lanes stayed blocked until a PASS existed. The lab verifier wrote `verdict.json` itself (probably via Bash), which is what this ADR removes.
 - T4c: the gate rejected a PASS from an earlier diff (`Stale verdict: 6c8a083c5c3a → a33bbd4f2f41`); a new verifier unblocked the close.
 - T4b: the lead launched the verifier before closing.
+
+m1-spike (`docs/research/m1-spike-results.md`, Q3): two runs of a one-agent workflow. A marker that exists only in the script's `return` appeared in the `<task-notification>` `UserPromptSubmit`. The marker was not in `SubagentStop`, which has no `last_assistant_message` for schema agents, or in `Notification`, which never fired `agent_completed`.
 
 ## Validation
 - In `-p` mode (and the Agent SDK) teammates are not spawned; a named subagent runs as a plain subagent. `claude plugin eval` runs in `-p`, so it covers only the workflow carrier (and the fallback without teams).

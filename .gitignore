@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 plugin/evals/fixtures/
 plugin/evals/results/
+
+# M1 spike raw hook payloads (only an anonymized summary is committed)
+prototypes/m1-spike/logs/*.jsonl
