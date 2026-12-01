@@ -11,7 +11,7 @@ Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing
 - `plugin/` — the shipped plugin (plugin root). Only `plugin.json` goes inside `plugin/.claude-plugin/`.
   - `agents/`, `skills/`, `workflows/` (JS dynamic workflows), `hooks/hooks.json` + scripts.
 - `docs/adr/` — one ADR per pattern (`0000-template.md`). `docs/research/` — experiment results.
-- `evals/` — `claude plugin eval` suites (baseline = no plugin).
+- `plugin/evals/` — `claude plugin eval` suites (baseline = no plugin); must live under the plugin root. Built fixtures go to `plugin/evals/fixtures/` (gitignored, `scripts/build-eval-fixtures.sh`). See ADR-0009.
 - `prototypes/teams-lab/` — proven hook prototypes from the agent-teams experiment. Reference only.
 
 ## Commands

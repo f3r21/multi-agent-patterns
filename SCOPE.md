@@ -49,7 +49,7 @@ La v1 es **híbrida**: agent teams para el trabajo que comparte el árbol (lanes
 
 | # | Patrón | Mecanismo v1 | Evidencia (teams-lab) |
 |---|---|---|---|
-| 1 | Builder + Verifier | Teammate `verifier` nuevo en cada ronda + compuerta `TaskCompleted` (PASS **atado al hash del diff**) | T1/T2/T4c: bloqueó sin PASS, bloqueó un PASS de un diff anterior (`Stale verdict`) y destrabó con un verifier nuevo |
+| 1 | Builder + Verifier | Verifier nuevo en cada ronda + compuerta `TaskCompleted` (PASS **atado al hash del diff**). Preferido: workflow `/verify` (subagente fresco + `schema`); fallback: teammate `verifier` cuyo veredicto lee un hook en `SubagentStop`/`TeammateIdle`. El hash se captura **antes** de verificar (`PreToolUse` guarda un `pending`) y el veredicto se descarta si el código cambió entre medio. **Spike M1:** qué evento/payload trae el resultado final de un workflow en background (ADR-0001) | T1/T2/T4c: bloqueó sin PASS, bloqueó un PASS de un diff anterior (`Stale verdict`) y destrabó con un verifier nuevo |
 | 2 | Parallel Lanes | Agent team + `PreToolUse` de ownership (el `agent_type` trae el nombre del teammate) + respaldo `git status` en `TaskCompleted` | T1b/T4b: 3 bloqueos reales de Edit fuera de lo propio, 0 intentos de esquivarlos |
 | 3 | Best of N | Workflow (o teammate) con N subagentes `isolation: worktree` + **evaluador con casos ocultos** + hook de limpieza de worktrees | T5: funciona desde un teammate, pero los 3 intentos empataron en los tests visibles y los worktrees quedaron huérfanos |
 | 4 | Council of Models | **Workflow**: propuestas con `schema` común, orden barajado con semilla en `args` y **voto propio excluido del conteo** | T4: en el team la ceguera dependió del lead y fue débil (parafraseó conservando detalles) |
@@ -122,7 +122,7 @@ Partir del mínimo que exigen los patrones y crecer solo con evidencia de FEEDBA
 
 ## 9. Preguntas abiertas para resolver en M0
 
-- ¿El hook de propiedad de archivos lee los `owned_files` de un archivo de estado que escribe el workflow? Hay que verificar cómo sabe el hook a qué lane pertenece cada agente.
+- ~~¿El hook de propiedad de archivos lee los `owned_files` de un archivo de estado que escribe el workflow? Hay que verificar cómo sabe el hook a qué lane pertenece cada agente.~~ **Resuelta (propuesta) en ADR-0008:** la corrida se identifica por `session_id`; un hook en `PreToolUse(Agent)` registra la ownership a partir del `name` y el `<lane_scope>` del spawn. En modo fallback queda pendiente para M2 (ADR-0002).
 - ¿Builders propios o el agente general? Decidirlo con evals.
 - Nombre del plugin y del repo.
 

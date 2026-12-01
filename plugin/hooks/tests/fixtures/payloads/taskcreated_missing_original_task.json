@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "hook_event_name": "TaskCreated",
+  "task_id": "1",
+  "task_subject": "[IMPL] Implement slugify in textkit/slug.py",
+  "task_description": "Implement slugify so tests/test_slug.py passes."
+}
