@@ -60,6 +60,27 @@ class HookTestCase(unittest.TestCase):
     def context(self, result):
         return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout.strip() else ""
 
+    def projects_dir(self):
+        """Stand-in for ~/.claude/projects/<project>, outside the repo like the real one."""
+        path = os.path.join(os.path.dirname(self.root), "projects")
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def write_journal(self, wf_run_id, verdict="PASS", findings=(), sid=S1, label="verifier", mtime=None):
+        """A workflow journal in the format observed in v2.1.333 (see lib/journal.py)."""
+        d = os.path.join(self.projects_dir(), sid, "subagents", "workflows", wf_run_id)
+        os.makedirs(d, exist_ok=True)
+        key = "v2:" + wf_run_id
+        entries = [{"type": "launched"},
+                   {"type": "started", "key": key, "agentId": "a1", "label": label, "phase": "Verify"},
+                   {"type": "result", "key": key, "agentId": "a1", "sessionId": sid,
+                    "result": {"verdict": verdict, "findings": list(findings)}, "toolsUsed": ["Bash", "StructuredOutput"]}]
+        path = os.path.join(d, "journal.jsonl")
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in entries))
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+
     def start_run(self, sid=S1, pattern="build-verify"):
         return rs.start(self.root, sid, pattern, self.root)
 

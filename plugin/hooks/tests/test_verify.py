@@ -1,4 +1,5 @@
 """Pattern 1 (ADR-0001): pending capture, verdict persistence and the completion gate."""
+import os
 
 from helpers import S1, HookTestCase, rs
 from lib.diff_hash import diff_hash
@@ -95,10 +96,12 @@ class VerifyFlowTest(HookTestCase):
 
 class TaskCompletedTest(HookTestCase):
     def complete(self, **overrides):
+        overrides.setdefault("transcript_path", os.path.join(self.projects_dir(), S1 + ".jsonl"))
         return self.run_hook("gate_task_completed.py", self.payload("taskcompleted_impl", **overrides))
 
-    def set_verdict(self, verdict, sha):
-        rs.update(self.root, S1, lambda r: r.update(verdict={"verdict": verdict, "findings": [], "diff_sha": sha}))
+    def set_verdict(self, verdict, sha, wf_run_id="wf_pass"):
+        rs.update(self.root, S1, lambda r: r.update(verdict={
+            "verdict": verdict, "findings": [], "diff_sha": sha, "wf_run_id": wf_run_id}))
 
     def test_impl_without_verdict_blocked(self):
         self.start_run()
@@ -114,6 +117,7 @@ class TaskCompletedTest(HookTestCase):
     def test_stale_pass_blocked(self):
         self.start_run()
         self.set_verdict("PASS", diff_hash(self.root))
+        self.write_journal("wf_pass")
         self.write("textkit/slug.py", "def slugify(text):\n    return 'later edit'\n")
         r = self.complete()
         self.assertExit(r, 2)
@@ -122,14 +126,46 @@ class TaskCompletedTest(HookTestCase):
     def test_untracked_file_also_invalidates_pass(self):
         self.start_run()
         self.set_verdict("PASS", diff_hash(self.root))
+        self.write_journal("wf_pass")
         self.write("textkit/new.py", "x = 1\n")
         self.assertExit(self.complete(), 2)
 
-    def test_current_pass_allows_completion(self):
+    def test_current_pass_confirmed_by_journal_allows_completion(self):
         self.start_run()
         self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
         self.set_verdict("PASS", diff_hash(self.root))
+        self.write_journal("wf_pass")
         self.assertExit(self.complete(), 0)
+
+    def test_forged_pass_without_journal_blocked(self):
+        # A PASS planted in .team/ through Bash (ADR-0008 §6 known gap) has no verifier run behind it.
+        self.start_run()
+        self.set_verdict("PASS", diff_hash(self.root))
+        r = self.complete()
+        self.assertExit(r, 2)
+        self.assertIn("journal", r.stderr)
+
+    def test_forged_pass_over_latest_fail_blocked(self):
+        self.start_run()
+        self.set_verdict("PASS", diff_hash(self.root), wf_run_id="wf_fail")
+        self.write_journal("wf_fail", verdict="FAIL",
+                           findings=[{"file": "textkit/slug.py", "line": 2, "severity": "major", "issue": "no-op"}])
+        self.assertExit(self.complete(), 2)
+
+    def test_pass_from_older_run_when_a_newer_verifier_ran_blocked(self):
+        self.start_run()
+        self.set_verdict("PASS", diff_hash(self.root), wf_run_id="wf_old")
+        self.write_journal("wf_old", mtime=1000)
+        self.write_journal("wf_new", verdict="FAIL", mtime=2000)
+        r = self.complete()
+        self.assertExit(r, 2)
+        self.assertIn("latest verifier run", r.stderr)
+
+    def test_non_verifier_journal_entries_ignored(self):
+        self.start_run()
+        self.set_verdict("PASS", diff_hash(self.root))
+        self.write_journal("wf_pass", label="something-else")
+        self.assertExit(self.complete(), 2)
 
     def test_non_impl_task_not_gated(self):
         self.start_run()
@@ -142,3 +178,16 @@ class TaskCompletedTest(HookTestCase):
         before = diff_hash(self.root)
         self.start_run()
         self.assertEqual(diff_hash(self.root), before)
+
+
+class EndToEndTest(VerifyFlowTest):
+    def test_launch_notify_journal_complete(self):
+        self.start_run()
+        self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
+        self.launch()
+        self.notify()
+        self.write_journal("wf_fixture-0001")
+        p = self.payload("taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        self.assertExit(self.run_hook("gate_task_completed.py", p), 0)
+        self.write("textkit/slug.py", "def slugify(text):\n    return 'edited after PASS'\n")
+        self.assertIn("Stale verdict", self.run_hook("gate_task_completed.py", p).stderr)

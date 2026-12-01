@@ -67,7 +67,8 @@ elif current != pending.get("diff_sha"):
     verdict = None
 else:
     verdict = {"verdict": result["verdict"], "findings": result["findings"],
-               "diff_sha": current, "tool_use_id": pending.get("tool_use_id")}
+               "diff_sha": current, "tool_use_id": pending.get("tool_use_id"),
+               "wf_run_id": pending.get("wf_run_id")}
     message = None
 
 

@@ -36,6 +36,7 @@ const testLine = args.test_command
   ? `Run the tests with: ${args.test_command}`
   : 'Run the tests the repository documents.'
 
+// The label 'verifier' is how the TaskCompleted hook finds this agent in the journal (hooks/lib/journal.py).
 phase('Verify')
 const result = await agent(
   `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n\n` +
