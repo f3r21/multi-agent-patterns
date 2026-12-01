@@ -43,12 +43,26 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
      - Not yet observed: a fork after a run has started, and `--continue`.
 4. **Common guard.** Every gate starts with `run = active_run(payload)`. No active run for this `session_id` → exit 0 immediately. Inside a run, an unparseable payload or state file → exit 2 (fail closed).
 5. **Ownership without an agent-written `owners.json`** (answers SCOPE.md §9 Q1). `PreToolUse(Agent)` reads `name` and the `<lane_scope>` block of the spawn prompt and records `owners[name]`. If the new scope overlaps an existing lane, exit 2, so disjointness is validated before the lane starts. The Edit/Write gate then looks up `owners[agent_type]`.
-6. **Control files are protected.** During a run, `PreToolUse` on Edit/Write blocks `.team/**` for every agent. `PreToolUse(Bash)` blocks commands that mention `.team/` for teammates (any payload with `agent_type`). This Bash check is a heuristic and a known gap; verdict integrity rests on the hook recomputing the diff hash (ADR-0001), not on the file being unreachable.
+6. **Control files are protected.** During a run, `PreToolUse` on Edit/Write blocks `.team/**` for every agent, the lead included. `PreToolUse(Bash)` blocks any command that mentions `.team` for **every** agent, the lead included: in single-agent mode the lead is the builder and could otherwise `echo` its own PASS.
+   - The only exception is the lead running `run_ctl.py` with `end`, `adopt` or `status`, as one plain invocation with no shell operators (`;`, `&`, `|`, `>`, `<`, `` ` ``, `$(`).
+   - Teammates (any payload with `agent_type`) may not run `run_ctl` at all, so a lane cannot end the run that gates it.
+   - `run_ctl` has no subcommand that writes a verdict. Only `on_verdict.py` persists verdicts.
+   - This Bash check is a heuristic and a known gap (a command can spell the path indirectly). Verdict integrity rests on the hook recomputing the diff hash (ADR-0001), not on the file being unreachable.
 7. **No configuration through environment variables.**
    - Hooks get every path from the payload (`cwd`, `session_id`, `transcript_path`), `CLAUDE_PROJECT_DIR` or `CLAUDE_PLUGIN_ROOT`.
    - A variable exported in the user's shell does not reach hooks in daemon-launched sessions.
    - Any tunable value (TTL, `max_rounds`) lives in a plugin file or in the run state.
-8. **Layout for M1:** `plugin/hooks/hooks.json`, `plugin/hooks/lib/run_state.py` (`active_run`, `start`, `end`, `adopt`, atomic writes), and the gates ported from `prototypes/teams-lab/hooks/` (`diff_hash.py`, `gate_task_created.py`, `gate_ownership.py`, `gate_task_completed.py`). Unit tests use synthetic payloads in the real format (ADR-0009, layer b).
+8. **Implementation notes (M1).**
+   - **One script per event.** Hooks that match the same event run concurrently, so a single script per event keeps the order deterministic (for example, start the run, then record `pending_verify`). Every read-modify-write of a run file holds an `flock` and writes atomically (temp file + `os.replace`).
+   - **`run_id` = the `session_id` at start.** It stays stable after an adopt, which re-keys only the file.
+   - **How the lead learns its `session_id`.** Bash does not expose the session id. The start hook and the fork hook inject the exact `run_ctl … --session <id>` command through `additionalContext`.
+   - **Ownership is deferred to M2** (ADR-0002). M1 keeps `owners: {}` in the state, and the Edit/Write gate only protects `.team/**`.
+   - **Tunables** (`ttl_hours`, `max_rounds`) live in `plugin/hooks/config.json`.
+9. **Layout for M1:** `plugin/hooks/hooks.json`, `plugin/hooks/config.json`, `plugin/hooks/lib/run_state.py` (`guarded_run`, `start`, `update`, `end`, `adopt`, atomic writes), `plugin/hooks/lib/diff_hash.py`, `plugin/hooks/run_ctl.py`, and one script per event (see `plugin/hooks/README.md`). The gates are ported from `prototypes/teams-lab/hooks/`: `gate_handoff.py` (from `gate_task_created.py`) and `gate_task_completed.py`. `gate_ownership.py` waits for M2. Unit tests use synthetic payloads in the real format (ADR-0009, layer b).
+
+## Hardening for M2 (known gaps)
+- **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash.
+- **Pre-run forgery.** Outside a run, no gate protects `.team/`, so an agent could plant `.team/runs/<session_id>.json` before the run starts. This needs the session id, which is exposed only after `start`. `start` refuses when an active marker already exists, which makes the forgery visible instead of silent.
 
 ## Enforcement
 This ADR is the enforcement layer itself. What agents can write: their own files inside their lane. What they cannot: `.team/runs/*` (hook-only), their verdict (hook-persisted), their ownership (derived from the spawn).

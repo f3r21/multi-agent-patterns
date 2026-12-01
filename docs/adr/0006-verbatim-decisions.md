@@ -17,9 +17,9 @@ Mechanism per carrier:
 - **Workflows:** the blocks are interpolated from `args` (`args.original_task`, `args.decisions`) into every agent prompt by code.
 
 ## Enforcement
-- **Teams:** `TaskCreated` exits 2 if the task description lacks `<original_task>` (and, from M1, `<decisions>`). The gate is active only inside a pattern run (ADR-0008); `TaskCreated` does not carry the creator, so the gate cannot exempt anyone and applies to every task in the run.
+- **Teams:** `TaskCreated` exits 2 if the task description lacks `<original_task>` or `<decisions>` (both required from M1). The gate is active only inside a pattern run (ADR-0008); `TaskCreated` does not carry the creator, so the gate cannot exempt anyone and applies to every task in the run.
 - **Workflows:** interpolation is code; a workflow refuses to start without `args.original_task`.
-- **Ad hoc Agent calls:** a `PreToolUse(Agent)` check for `<original_task>` inside a run is feasible (the Agent payload includes `prompt`, seen in the lab logs) and is evaluated in M1.
+- **Ad hoc Agent calls (M1):** inside a run, `PreToolUse(Agent)` exits 2 when the `prompt` lacks `<original_task>` or `<decisions>`. The check applies only to handoffs: a spawn whose `subagent_type` starts with `multi-agent-patterns:`, or one with a `name` (a teammate). Utility subagents such as `Explore` are exempt, because they do not carry the task.
 
 ## MAST failure modes addressed
 - FM-1.1 Disobey task specification: the original wording reaches every agent.

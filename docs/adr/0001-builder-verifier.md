@@ -15,6 +15,10 @@ Every verification round uses a **fresh** verifier that never saw the builder's 
 
 **Carrier 1 is viable (M1 spike, `docs/research/m1-spike-results.md` Q3).** `PostToolUse(Workflow)` fires at launch with `status: "async_launched"` (`taskId`, `runId`, `transcriptDir`) and no result. The final result arrives as a `UserPromptSubmit` whose `prompt` is a `<task-notification>` carrying `<tool-use-id>`, `<task-id>`, `<status>` and `<result>{json}</result>`. The verdict hook listens there. Carrier 2 is only for agent teams; its `SubagentStop` hook must filter on `agent_type`, because internal agents also stop with `agent_type: ""`.
 
+**M1 implementation.** Only carrier 1 ships in M1, and carrier 2 is deferred. Inside an agent team, the lead launches `/verify` through the Workflow tool (teams-lab T6 showed a lead can launch workflows).
+- When `/verify` is launched outside a pattern run, the launch hook opens an ephemeral run (`pattern: verify`) to hold `pending_verify`. The verdict hook ends that run once it has recorded the verdict.
+- A typed `/multi-agent-patterns:verify` may not go through `PreToolUse(Workflow)`; still to be confirmed interactively. In that case no `pending_verify` exists and the verdict is reported but not persisted. The `build-verify` skill therefore launches it through the Workflow tool.
+
 The loop has `max_rounds` (default 3). After that, it stops and escalates to the human with the last findings.
 
 ## Enforcement
