@@ -9,18 +9,21 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 
 | Event (matcher) | Script | Role |
 |---|---|---|
-| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run. For `verify` / `review`, store `pending_verify` / `pending_review` = `{tool_use_id, diff_sha}`, opening an ephemeral run outside a pattern run |
+| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run. For `verify` / `review`, store `pending_verify` / `pending_review` = `{tool_use_id, diff_sha}`, opening an ephemeral run outside a pattern run. For `lanes`, refuse overlapping scopes, a `base_sha` other than `HEAD` or a dirty tree, then record `owners` and `pending_lanes` (base and existing worktrees) |
 | `PostToolUse` (`Workflow`) | `on_workflow_launched.py` | Add `task_id` / `run_id` / `transcript_dir` to the matching `pending_*` |
-| `UserPromptSubmit` | `on_verdict.py` | Persist the `/verify` verdict or the `/review` result from its `<task-notification>`, re-applying their verdict rules (the only writer of both). A truncated `<result>` is read from the workflow record. Review findings get `path_invalid` when their `file:line` is not in the repo. An ephemeral run ends when no `pending_*` is left |
-| `PreToolUse` (`Agent`), `TaskCreated` | `gate_handoff.py` | Pattern 6: `<original_task>` + `<decisions>` in every handoff |
-| `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `gate_control_files.py` | Edit/Write into `.team/` blocked for everyone; only the lead may run `run_ctl.py`. The Bash part is a **textual heuristic** (see below) |
-| `TaskCompleted` | `gate_task_completed.py` | Pattern 1: `[IMPL]` needs a PASS bound to the current diff hash and matching the latest verifier result in the workflow journal |
+| `UserPromptSubmit` | `on_verdict.py` | Persist the `/verify` verdict or the `/review` result from its `<task-notification>`, re-applying their verdict rules (the only writer of both). A truncated `<result>` is read from the workflow record. Review findings get `path_invalid` when their `file:line` is not in the repo. For `lanes` (`lib/lanes.py`), re-check the main tree, check each lane commit against its scope, apply the accepted lanes and remove the run's worktrees. An ephemeral run ends when no `pending_*` is left |
+| `PreToolUse` (`Agent`), `TaskCreated` | `gate_handoff.py` | Pattern 6: `<original_task>` + `<decisions>` in every handoff. Pattern 2: a named spawn with `<lane_scope>` registers `owners[name]`; an overlapping scope is rejected |
+| `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `gate_control_files.py` | Edit/Write into `.team/` blocked for everyone; a lane teammate may Edit/Write only inside its scope; only the lead may run `run_ctl.py`. The Bash part is a **textual heuristic** (see below) |
+| `TaskCompleted` | `gate_task_completed.py` | Pattern 2 backstop: with lanes in the run, every changed file (`git status`) must belong to some lane. Pattern 1: `[IMPL]` needs a PASS bound to the current diff hash and matching the latest verifier result in the workflow journal |
 | `SessionStart` | `on_session_start.py` | On fork/resume, suggest `run_ctl adopt` for a parent's live run |
 | `SessionEnd` | `on_session_end.py` | End the run (does not fire on a crash; the TTL covers that) |
 
 - `lib/run_state.py`: the run state API (`guarded_run`, `start`, `update`, `end`, `adopt`), with `flock` and atomic writes. `start` and `adopt` archive a session's past run to `history/`.
 - `lib/diff_hash.py`: hash of tracked diff vs `HEAD` + untracked files. It ignores `.team/`, `.claude/` and the generated artifacts in `config.json` `hash_exclude`, so running tests does not invalidate a verdict. New source files still count.
 - `lib/journal.py`: finds the latest verifier result in the session's workflow journals.
+- `lib/ownership.py`: lane scope patterns (parse `<lane_scope>`, match, overlap).
+- `lib/worktrees.py`: "candidate = commit" plumbing for worktree workflows (clean-tree check, commit validation, apply, saved patches, cleanup of the run's worktrees).
+- `lib/lanes.py`: validation of a `/lanes` launch and processing of its result (ADR-0002).
 - `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`). It cannot write verdicts.
 - One script per event, because hooks matching the same event run concurrently.
 - No environment variables for configuration. Paths come from the payload or `CLAUDE_PROJECT_DIR`, and tunables come from `config.json`.
@@ -31,4 +34,3 @@ string `.team`. That stops shortcuts, not an adversarial agent: a command that b
 that expect exit 0. The verdict does not depend on this check: the diff-hash recheck and the
 journal cross-check at `TaskCompleted` do (`lib/journal.py`). The real protection is the sandbox's `sandbox.filesystem.denyWrite`, which a plugin cannot ship. It is an M2 spike (ADR-0008).
 
-Pattern 2 ownership (lanes, `git status` backstop) arrives in M2 (ADR-0002).

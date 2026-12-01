@@ -17,7 +17,9 @@ HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_CTL = os.path.join(HOOKS_DIR, "run_ctl.py")
 # Workflows that open an ephemeral run when launched outside a pattern run. Each one keeps its
 # launch in pending_<name>, and the run ends once no pending_* is left.
-EPHEMERAL = ("verify", "review")
+EPHEMERAL = ("verify", "review", "lanes")
+# Of those, the ones whose agents work in worktrees and whose result a hook applies (ADR-0002).
+WORKTREE_WORKFLOWS = ("lanes",)
 
 
 class StateError(Exception):

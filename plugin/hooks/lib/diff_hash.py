@@ -41,6 +41,26 @@ def _excluded(path, dirs, files):
     return any(fnmatch.fnmatch(parts[-1], f) for f in files)
 
 
+def changed_files(root):
+    """Paths changed in the working tree vs HEAD (tracked and untracked), with the same exclusions as
+    the hash. Used by the ownership backstop and the clean-tree checks of the worktree patterns."""
+    dirs, files = _patterns()
+    out = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").decode()
+    entries = out.split("\0")
+    changed, i = [], 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":
+            i += 1  # the next entry is the rename/copy source
+        path = entry[3:]
+        if not _excluded(path, dirs, files):
+            changed.append(path)
+    return sorted(set(changed))
+
+
 def diff_hash(root):
     dirs, files = _patterns()
     h = hashlib.sha256()

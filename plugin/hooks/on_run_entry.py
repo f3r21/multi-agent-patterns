@@ -1,15 +1,30 @@
 #!/usr/bin/env python3
 """Start a pattern run (ADR-0008 §2) and capture the diff hash before /verify or /review runs
-(ADR-0001, ADR-0005).
+(ADR-0001, ADR-0005). Before /lanes runs, validate its lanes and base and record the owners and
+the worktrees that already exist (ADR-0002).
 
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
+from lib import lanes  # noqa: E402
+from lib import worktrees as wt  # noqa: E402
+
+
+def workflow_args(tool_input):
+    args = tool_input.get("args")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return {}
+    return args if isinstance(args, dict) else {}
+
 
 payload = rs.read_payload()
 event = payload.get("hook_event_name")
@@ -30,6 +45,12 @@ if short in rs.EPHEMERAL and event == "UserPromptExpansion":
 root, sid = rs.project_root(payload), payload.get("session_id")
 run = rs.guarded_run(payload)
 notes = []
+owners = None
+if short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
+    args = workflow_args(payload.get("tool_input") or {})
+    owners, problem = lanes.launch_problem(root, args)
+    if problem:
+        rs.block("{} not launched: {}".format(short, problem))
 try:
     if run is None:
         started = rs.start(root, sid, short, payload.get("cwd"))
@@ -41,7 +62,12 @@ try:
     elif run.get("pattern") in rs.EPHEMERAL and short not in rs.EPHEMERAL:
         # A real pattern takes over an ephemeral verify/review run.
         rs.update(root, sid, lambda r: r.update(pattern=short))
-    if short in rs.EPHEMERAL and event == "PreToolUse":
+    if owners is not None:
+        pending = {"tool_use_id": payload.get("tool_use_id"), "base_sha": args["base_sha"],
+                   "worktrees_before": sorted(wt.snapshot(root)), "lanes": list(owners)}
+        rs.update(root, sid, lambda r: r.update({"pending_" + short: pending,
+                                                 "owners": dict(r.get("owners") or {}, **owners)}))
+    elif short in rs.EPHEMERAL and event == "PreToolUse":
         sha = diff_hash(root)
         rs.update(root, sid, lambda r: r.update({"pending_" + short: {
             "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}}))

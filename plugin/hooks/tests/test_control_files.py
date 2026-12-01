@@ -9,7 +9,7 @@ class EditWriteTest(HookTestCase):
         self.start_run()
         self.assertExit(self.run_hook("gate_control_files.py", self.payload("pretooluse_edit_team_dir")), 2)
 
-    def test_out_of_scope_teammate_edit_allowed_until_m2_ownership(self):
+    def test_teammate_without_a_registered_lane_is_not_restricted(self):
         self.start_run()
         self.assertExit(self.run_hook("gate_control_files.py", self.payload("pretooluse_edit_teammate_out_of_scope")), 0)
 
