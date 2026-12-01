@@ -2,6 +2,8 @@
 
 The enforcement layer (ADR-0008). Plugin hooks load in every session, so **every gate is a no-op
 unless this session has an active pattern run** in `<project>/.team/runs/<session_id>.json`.
+Each run has its own `run_id` (`<session_id>-<n>`); when the session starts another run, the previous one moves to
+`.team/runs/history/<run_id>@<session_id>.json`.
 A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. A run older than
 `ttl_hours` (`config.json`) is ignored, so a crashed run fails open for ordinary work.
 
@@ -16,7 +18,7 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 | `SessionStart` | `on_session_start.py` | On fork/resume, suggest `run_ctl adopt` for a parent's live run |
 | `SessionEnd` | `on_session_end.py` | End the run (does not fire on a crash; the TTL covers that) |
 
-- `lib/run_state.py`: the run state API (`guarded_run`, `start`, `update`, `end`, `adopt`), with `flock` and atomic writes.
+- `lib/run_state.py`: the run state API (`guarded_run`, `start`, `update`, `end`, `adopt`), with `flock` and atomic writes. `start` and `adopt` archive a session's past run to `history/`.
 - `lib/diff_hash.py`: hash of tracked diff vs `HEAD` + untracked files. It ignores `.team/`, `.claude/` and the generated artifacts in `config.json` `hash_exclude`, so running tests does not invalidate a verdict. New source files still count.
 - `lib/journal.py`: finds the latest verifier result in the session's workflow journals.
 - `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`). It cannot write verdicts.

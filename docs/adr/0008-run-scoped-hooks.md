@@ -23,8 +23,9 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
 - Shell env vars reached the shell-launched parent's hooks but not the daemon-launched fork's. `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_ROOT` reached both.
 
 ## Decision
-1. **Run key = `session_id`.** Run state lives in `.team/runs/<session_id>.json`:
+1. **Run key = `session_id`.** A session's current run lives in `.team/runs/<session_id>.json`:
    `{run_id, pattern, status: active|ended, started_at, owners: {}, pending_verify, verdict, iterations}`. `.team/` is gitignored.
+   - **Each run has its own `run_id`** = `<session_id>-<n>` (M2). When a session starts a new run, its previous run, which is no longer live, moves to `.team/runs/history/<run_id>@<session_id>.json` (a run still marked `active` but past its TTL is archived as `expired`). Consecutive runs in one session therefore never overwrite each other's verdict, review or iterations, and every gate still finds the live run by `session_id`.
 2. **Start is deterministic and written by a hook** (CLAUDE.md rule 2). Two entry points, both needed (M1 spike Q1):
    - `PreToolUse` with matcher `Skill|Workflow`, when `tool_input.skill` or `tool_input.name` starts with `multi-agent-patterns:`.
    - `UserPromptExpansion` when `command_source` is `plugin` and `command_name` starts with `multi-agent-patterns:` (typed slash command; it never reaches `Skill`).
@@ -60,14 +61,14 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
    - Any tunable value (TTL, `max_rounds`) lives in a plugin file or in the run state.
 8. **Implementation notes (M1).**
    - **One script per event.** Hooks that match the same event run concurrently, so a single script per event keeps the order deterministic (for example, start the run, then record `pending_verify`). Every read-modify-write of a run file holds an `flock` and writes atomically (temp file + `os.replace`).
-   - **`run_id` = the `session_id` at start.** It stays stable after an adopt, which re-keys only the file.
+   - **`run_id` stays stable after an adopt**, which re-keys only the file. Before writing, adopt archives any past run of the fork's session. Since an adopted run then exists under two sessions (the parent's `adopted` entry and the fork's), history file names carry the session. Runs from M1 (`run_id` = `session_id`) are archived under that id and count as run 0.
    - **How the lead learns its `session_id`.** Bash does not expose the session id. The start hook and the fork hook inject the exact `run_ctl … --session <id>` command through `additionalContext`.
    - **Ownership is deferred to M2** (ADR-0002). M1 keeps `owners: {}` in the state, and the Edit/Write gate only protects `.team/**`.
    - **Tunables** (`ttl_hours`, `max_rounds`) live in `plugin/hooks/config.json`.
 9. **Layout for M1:** `plugin/hooks/hooks.json`, `plugin/hooks/config.json`, `plugin/hooks/lib/run_state.py` (`guarded_run`, `start`, `update`, `end`, `adopt`, atomic writes), `plugin/hooks/lib/diff_hash.py`, `plugin/hooks/run_ctl.py`, and one script per event (see `plugin/hooks/README.md`). The gates are ported from `prototypes/teams-lab/hooks/`: `gate_handoff.py` (from `gate_task_created.py`) and `gate_task_completed.py`. `gate_ownership.py` waits for M2. Unit tests use synthetic payloads in the real format (ADR-0009, layer b).
 
 ## Hardening for M2 (known gaps)
-- **Back-to-back runs in one session share `run_id` and overwrite each other** (observed in the M1 interactive test, and again in the pattern 5 mechanics eval: a relaunched `/review` opened a new ephemeral run over the ended one). `run_id` = `session_id`, and `start` replaces the ended state file of the previous run, so that run's verdict and iterations are lost. Each run should get its own id, e.g. `<session_id>-<n>`, or the file should be archived on `end`. Any lookup keyed by `session_id` (the gates, adopt) must keep pointing at the live run.
+- ~~**Back-to-back runs in one session share `run_id` and overwrite each other**~~ (observed in the M1 interactive test and in the pattern 5 mechanics eval, where a relaunched `/review` opened a new ephemeral run over the ended one). **Resolved in M2:** each run gets `<session_id>-<n>`, and `start` moves the previous run to `history/` (Decision §1). Tests: `plugin/hooks/tests/test_run_history.py`.
 - **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash.
 - **OS-level deny for `.team/` (proposed real protection; spike in M2).** The Claude Code Bash sandbox can deny writes to a path inside the project, which closes the textual gap of §6. The documentation (code.claude.com/docs/en/sandboxing, /settings, /permissions, /plugins/manifest-reference, /workflows, read 2026-12-01) says:
   - **The setting.** `sandbox.filesystem.denyWrite` blocks sandboxed commands from writing to specific paths. Writes inside the working directory are otherwise allowed. In project settings, relative paths resolve to the project root.
@@ -115,4 +116,4 @@ This ADR is the enforcement layer itself. What agents can write: their own files
 - Ordinary sessions pay only a file-existence check per hook call.
 - A run that starts without the plugin's skill/workflow (e.g. a hand-built team) has no gates. That is by design: patterns are opt-in.
 - In fallback mode (no agent teams), `agent_type` is a subagent type, not a lane name, so ownership needs the workflow form decided in M2 (ADR-0002).
-- Two runs in the same session are not supported; `run_ctl start` refuses while one is active.
+- Consecutive runs in one session are supported, each with its own `run_id` and a history entry. Two **simultaneous** runs in one session are not: `start` refuses while one is active.

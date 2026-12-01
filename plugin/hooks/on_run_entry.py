@@ -32,12 +32,12 @@ run = rs.guarded_run(payload)
 notes = []
 try:
     if run is None:
-        rs.start(root, sid, short, payload.get("cwd"))
+        started = rs.start(root, sid, short, payload.get("cwd"))
         if short not in rs.EPHEMERAL:
             notes.append(
                 "Pattern run '{}' started (run_id {}). Hook gates are active for this session. "
                 "When the pattern is done, end the run with: {}".format(
-                    short, sid, rs.run_ctl_command("end", "--session", sid)))
+                    short, started["run_id"], rs.run_ctl_command("end", "--session", sid)))
     elif run.get("pattern") in rs.EPHEMERAL and short not in rs.EPHEMERAL:
         # A real pattern takes over an ephemeral verify/review run.
         rs.update(root, sid, lambda r: r.update(pattern=short))
