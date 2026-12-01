@@ -47,7 +47,13 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
    - The only exception is the lead running `run_ctl.py` with `end`, `adopt` or `status`, as one plain invocation with no shell operators (`;`, `&`, `|`, `>`, `<`, `` ` ``, `$(`).
    - Teammates (any payload with `agent_type`) may not run `run_ctl` at all, so a lane cannot end the run that gates it.
    - `run_ctl` has no subcommand that writes a verdict. Only `on_verdict.py` persists verdicts.
-   - This Bash check is a heuristic and a known gap (a command can spell the path indirectly). Verdict integrity rests on the hook recomputing the diff hash (ADR-0001), not on the file being unreachable.
+   - **The Bash check is textual and only a heuristic.** It is defence in depth against shortcuts, not against an adversarial agent. It matches the literal string `.team`, so any command that builds the path indirectly passes. Verified bypasses with an active run, all exit 0, kept as documented tests in `plugin/hooks/tests/test_control_files.py`:
+     - `python3 -c "open('.'+'team/runs/S1.json','w')"`
+     - `D=.te; cp … ${D}am/runs/S1.json`
+     - `cd .t*m/runs && cp …`
+     - `tee "$(echo LnRlYW0= | base64 -d)/runs/…"`
+
+     No textual rule can close this gap, because a shell can compute any path. Verdict integrity therefore cannot rest on `.team/` being unreachable from Bash. What it rests on today: the diff-hash recheck (ADR-0001), and the journal cross-check at `TaskCompleted` (ADR-0001), which reads a file outside the project tree. The real protection for `.team/` is an OS-level deny (see *Hardening for M2*).
 7. **No configuration through environment variables.**
    - Hooks get every path from the payload (`cwd`, `session_id`, `transcript_path`), `CLAUDE_PROJECT_DIR` or `CLAUDE_PLUGIN_ROOT`.
    - A variable exported in the user's shell does not reach hooks in daemon-launched sessions.
@@ -62,6 +68,29 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
 
 ## Hardening for M2 (known gaps)
 - **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash.
+- **OS-level deny for `.team/` (proposed real protection; spike in M2).** The Claude Code Bash sandbox can deny writes to a path inside the project, which closes the textual gap of §6. The documentation (code.claude.com/docs/en/sandboxing, /settings, /permissions, /plugins/manifest-reference, /workflows, read 2026-12-01) says:
+  - **The setting.** `sandbox.filesystem.denyWrite` blocks sandboxed commands from writing to specific paths. Writes inside the working directory are otherwise allowed. In project settings, relative paths resolve to the project root.
+  - **Edit deny rules are not enough.** Permission rules such as `Edit(.team/**)` do not cover "a Python or Node script that opens files itself". Only the sandbox enforces at the OS level.
+  - **Hooks keep write access.** "Command hooks … run with your full access", outside the sandbox, so the hooks can still write `.team/`.
+  - **Every agent is covered.** Subagents use "the same sandbox configuration", and workflow agents get "the same permission checks and sandboxing as any other tool call". For in-process teammates, the docs say only that they run under the lead's allow/deny rules. Split-pane teammates are not documented.
+  - **The escape hatch can be closed.** The model may retry a denied command with `dangerouslyDisableSandbox` unless `allowUnsandboxedCommands: false` is set. `excludedCommands` runs outside the sandbox, and the docs do not say that setting disables it.
+  - **Limits.** The sandbox is off by default. It runs on macOS, Linux and WSL2, not on native Windows.
+  - **A plugin cannot ship these settings.** The manifest has no settings, sandbox or permissions key, so the config has to live in the project's `.claude/settings.json`, or in managed settings.
+  - Supporting evidence: the sandbox of the session that built M1 already denies writes inside the working directory (`denyWithinAllow` on `.claude/settings.json`).
+
+  **Spike for M2.** In a project with `sandbox.enabled: true`, `allowUnsandboxedCommands: false` and `sandbox.filesystem.denyWrite: [".team"]`:
+  1. Rerun the four bypasses from §6. Each should fail with EPERM.
+  2. Confirm that the hooks still write `.team/runs/`.
+  3. Confirm that `denyWrite` takes a directory, and whether it accepts globs.
+  4. Check the same with in-process teammates, split-pane teammates and workflow agents.
+  5. Check whether `excludedCommands` can reopen the path.
+
+  If the spike holds, `on_run_entry.py` reads the effective project settings at start. It warns, or refuses in a strict mode, when the deny is missing. The `build-verify` skill documents the settings snippet.
+- **The journal check does not bind the diff.** `TaskCompleted` confirms that the stored PASS is the latest verifier result in the workflow journal (ADR-0001), which is outside the project tree. A Bash-forged PASS with no verifier run behind it fails. Two gaps remain:
+  - The journal does not record the diff, so an agent that edits after a real PASS and also forges `diff_sha` in `.team/` still passes.
+  - Without the sandbox, `~/.claude/projects/` is writable too.
+
+  M2 option: have the `PreToolUse(Workflow)` hook inject `diff_sha` into the workflow `args` (`updatedInput`, support for the Workflow tool to be confirmed), so that the verifier's result in the journal carries it.
 - **Pre-run forgery.** Outside a run, no gate protects `.team/`, so an agent could plant `.team/runs/<session_id>.json` before the run starts. This needs the session id, which is exposed only after `start`. `start` refuses when an active marker already exists, which makes the forgery visible instead of silent.
 
 ## Enforcement

@@ -59,3 +59,25 @@ class BashTest(HookTestCase):
 
     def test_teammate_run_ctl_blocked(self):
         self.assertExit(self.bash(self.end_cmd, teammate=True), 2)
+
+
+class BashKnownGapTest(HookTestCase):
+    """Documented known gap (ADR-0008 §6): the Bash check is textual, so a command that builds the
+    .team path indirectly is NOT blocked. These tests pin that behaviour (exit 0) so the limit stays
+    visible; if one starts failing, the heuristic changed and the ADR must be updated."""
+
+    BYPASSES = [
+        "python3 -c \"open('.'+'team/runs/S1.json','w')\"",            # path built by string concat
+        "D=.te; cp /tmp/forged.json ${D}am/runs/S1.json",              # path built by a shell variable
+        "cd .t*m/runs && cp /tmp/forged.json S1.json",                 # path matched by a glob
+        "tee \"$(echo LnRlYW0= | base64 -d)/runs/S1.json\" < /tmp/forged.json",  # path decoded at runtime
+    ]
+
+    def test_indirect_paths_bypass_the_textual_check(self):
+        self.start_run()
+        for command in self.BYPASSES:
+            p = self.payload("pretooluse_bash_workflow_subagent")
+            p["tool_input"]["command"] = command
+            del p["agent_id"], p["agent_type"]  # the lead
+            with self.subTest(command=command):
+                self.assertExit(self.run_hook("gate_control_files.py", p), 0)

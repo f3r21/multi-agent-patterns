@@ -30,6 +30,10 @@ The loop has `max_rounds` (default 3). After that, it stops and escalates to the
 - **Any other notification is ignored.** A notification typed by a person has the same keys as a real one, and only the tool-use-id match separates them. For extra assurance, the hook can cross-check `<transcript_dir>/journal.jsonl`.
 - **Hash recheck.** The hook then recomputes the hash. If it differs from `pending_verify.diff_sha`, the code changed during verification and the verdict is discarded.
 - **Completion gate.** `TaskCompleted` on an `[IMPL]` task exits 2 unless the stored verdict is PASS **and** its hash equals the current hash. Any later edit invalidates the PASS (`Stale verdict`).
+- **Journal cross-check (M1).** `TaskCompleted` also requires the stored PASS to match the **latest** verifier result in the workflow journal, at `<dir of transcript_path>/<session_id>/subagents/workflows/<wf_run_id>/journal.jsonl` (format observed in v2.1.333).
+  - The match covers `wf_run_id`, `sessionId`, `verdict` and `findings`. The verifier is found by its agent label `verifier`.
+  - The path is derived from the payload, not from run state. The journal sits outside the project tree, so a PASS written into `.team/` through Bash with no real verifier run behind it is rejected, and so is one that overrides a later FAIL.
+  - Limits: the journal does not record the diff (see the ADR-0008 hardening notes). After an adopt, the fork must verify again, because its journals live under the new `session_id`.
 - The verifier has no Edit or Write tool. Its Bash access is needed for `git diff` and tests; a Bash write to `.team/` is blocked by ADR-0008 §6, and a forged verdict still fails the hash check.
 
 ## MAST failure modes addressed
