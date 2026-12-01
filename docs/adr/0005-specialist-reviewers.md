@@ -52,6 +52,10 @@ A **dynamic workflow** by default:
 - Nothing gates on the review yet. Pattern 7 should require an `APPROVE` bound to the current diff hash, the way `TaskCompleted` requires a PASS.
 - The stored review is not cross-checked against the workflow journal, unlike the Pattern 1 PASS. A Bash-forged `run.review` would pass until that check exists.
 - The 20-character evidence floor is a heuristic: it stops empty and token refutations, not a confident wrong one.
+- **The specialist reviewers can be invoked on their own.** Any session can spawn `security-`, `simplicity-` or `edge-case-reviewer` with the `Agent` tool, outside the workflow and outside a run. That use gets none of the pattern's guarantees, and the guided eval shows that the model does it (2/3 runs). Options for M3/M4:
+  - State in each reviewer's description that it is meant to run through `multi-agent-patterns:review`.
+  - Have the trigger skill route review requests to the workflow.
+  - Measure the effect with `runs_using_plugin_agents`.
 
 ## MAST failure modes addressed
 - FM-3.2 No or incomplete verification: every finding is verified independently.
@@ -67,6 +71,7 @@ teams-lab (`docs/research/teams-lab-results.md`):
 ## Consequences
 - **Capability ceiling on small diffs (M1 calibration, ADR-0009).** On the ~75-line textkit case, the no-plugin baseline found all 3 defects with exact lines and confirmed no decoy in 3/3 runs, for USD 0.17 per run. For changes of that size the pattern cannot beat one agent on detection. Its expected value lies in large diffs (`review-arxiv`). If that case also sits at the ceiling, the pattern is judged on false positives, consistency and cost (ADR-0009, *Ceiling exit*).
 - **Second ceiling (M1, ADR-0009).** The 511-line, 8-file `review-arxiv-listener` change was also reviewed completely by the baseline: 3/3 defects, 0 decoys, USD 0.31. Pattern 5 detection is recorded as at the ceiling for diffs up to this size. The pattern is now measured with `review-arxiv-listener-guided` on consistency, false positives and USD per detected defect.
+- **A generic instruction is not enough (guided measurement, ADR-0009).** With "If a code-review workflow is available, use it", the workflow ran in 0/3 runs. In 2/3 runs the model built an ad hoc version instead: it spawned the plugin's reviewers with `Agent`, without per-finding verifiers, code-enforced verdict rules, diff binding or `<original_task>`. It detected the same defects at twice the cost (USD 1.66 vs 0.85). The pattern activates only when it is named, so quality measurement waits for an explicit trigger (M4 decision-tree skill, or a review skill).
 - **Discovery.** The model did not choose `/review` on its own in any of 3 runs over 2 cases, with or without the rewritten `whenToUse`. The workflow is reliable once it is invoked (the mechanics case), but invoking it needs an explicit trigger: the user, a skill, or the decision-tree skill planned for M4.
 - Cost: one finder per dimension plus one verifier per finding; cap findings per dimension to bound it.
 - Debate mode costs lead context and requires agent teams; without `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` only the workflow mode exists.

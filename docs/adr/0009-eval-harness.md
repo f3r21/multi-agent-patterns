@@ -134,6 +134,15 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
   - **Discovery finding.** The WITH arm called `Workflow` 0 times, even with the rewritten `description`/`whenToUse`. Across three runs on two cases, the model never chose `/review` on its own for a "review this change" request. A plugin workflow is not discovered from its description alone, so the pattern needs an explicit trigger: a user instruction, a skill, or the decision-tree skill (M4).
   - Next: `review-arxiv-listener-guided` adds "If a code-review workflow is available, use it". It is run with `--disallow-tools Skill` so that neither arm can reach Claude Code's built-in `code-review` skill. Report it with `scripts/eval_axes.py` (per-defect detection rate across runs, runs that report a decoy, USD per detected defect).
 
+- **Pattern 5 guided measurement (2026-12-01T22:50Z, v2.1.334, `--runs 3`, `--disallow-tools Skill`, frozen case `review-arxiv-listener-guided`, `results/pattern-5-arxiv-guided.json`, `scripts/eval_axes.py`):**
+  - Both arms scored 1.0 ± 0. Each detected 3/3 defects in every run and reported a decoy in 0/3 runs.
+  - **Plugin usage:** `runs_using_review_workflow` = 0/3 and **`runs_using_plugin_agents` = 2/3** in WITH (0/3 in W/OUT). Even with "If a code-review workflow is available, use it", the model never launched the workflow. In 2 runs it built an ad hoc Pattern 5: it spawned the plugin's 3 specialist reviewers with the `Agent` tool, reviewed the diff itself as well, and merged the reports.
+  - **Cost:** WITH USD 1.66 vs W/OUT 0.85, which is USD 0.184 vs 0.094 per detected defect. The difference is behavior, not fixed overhead:
+    - The plugin adds about 500–600 prompt tokens (≈2.5% of the first call, mostly cache reads, < USD 0.01 per run), and its hooks injected no context, because no run was open.
+    - The two ad hoc runs cost USD 0.76 and 0.61. Sonnet reviewers cost about 0.185 each run, and the lead's cache reads were 341k–358k tokens against about 165k. The WITH run that reviewed alone cost 0.279, against a W/OUT mean of 0.278.
+  - `eval_axes.py` now reports `runs_using_plugin_agents` (an `Agent` call with `subagent_type` `multi-agent-patterns:*`, read from the kept trace), so ad hoc use stays visible.
+  - **Conclusion:** a generic instruction does not activate the pattern. Only naming the workflow does: `review-mechanics` launched it and the guided case did not. Measuring Pattern 5 quality is **pending an explicit trigger** (the M4 decision-tree skill, or a review skill), and is not repeated before that exists.
+
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.
 - Each pattern costs about 2 × 3 runs per case plus judge calls. Per-pattern runs and `--max-cost-usd` keep it within the Max 5x budget (SCOPE.md §2).

@@ -2,15 +2,41 @@
 """Ceiling-exit axes from a `claude plugin eval --json` result (ADR-0009).
 
 For each case and arm: score mean and spread, detection rate of each `found-*` grader
-(run-to-run consistency), decoys reported (false positives), and USD per detected planted
-defect (agent cost plus judge cost). Use --arm to read one arm only, for example while
-calibrating on the baseline.
+(run-to-run consistency), decoys reported (false positives), USD per detected planted
+defect (agent cost plus judge cost), and how the plugin was used: the review workflow
+(`review-workflow-used` grader) or the plugin's agents spawned ad hoc with the Agent tool
+(read from each run's kept trace; "n/a" when a trace is gone, so run with --keep-temp).
+Use --arm to read one arm only, for example while calibrating on the baseline.
 
     scripts/eval_axes.py plugin/evals/results/pattern-5-arxiv-guided.json [--arm without]
 """
 import argparse
 import json
+import os
 import statistics
+
+PLUGIN_PREFIX = "multi-agent-patterns:"
+
+
+def uses_plugin_agents(trace_path):
+    """True if the run spawned a plugin agent with the Agent tool; None if the trace is gone."""
+    if not trace_path or not os.path.isfile(trace_path):
+        return None
+    with open(trace_path) as f:
+        for line in f:
+            if PLUGIN_PREFIX not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            message = event.get("message") if isinstance(event.get("message"), dict) else {}
+            for block in message.get("content") or []:
+                if (isinstance(block, dict) and block.get("type") == "tool_use"
+                        and block.get("name") in ("Agent", "Task")
+                        and str((block.get("input") or {}).get("subagent_type", "")).startswith(PLUGIN_PREFIX)):
+                    return True
+    return False
 
 
 def axes(runs):
@@ -26,6 +52,7 @@ def axes(runs):
                 decoys_reported += not g["passed"]
             elif g["name"] == "review-workflow-used":
                 workflow_runs += bool(g["passed"])
+    agent_use = [uses_plugin_agents(r.get("tracePath")) for r in runs]
     return {
         "runs": len(runs),
         "score_mean": round(statistics.mean(scores), 3) if scores else None,
@@ -35,6 +62,8 @@ def axes(runs):
         "usd_total": round(cost, 3),
         "usd_per_detected_defect": round(cost / detected, 3) if detected else None,
         "runs_using_review_workflow": "{}/{}".format(workflow_runs, len(runs)),
+        "runs_using_plugin_agents": "n/a" if None in agent_use
+        else "{}/{}".format(sum(agent_use), len(runs)),
     }
 
 
