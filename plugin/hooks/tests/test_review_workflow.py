@@ -147,3 +147,21 @@ class ReviewWorkflowTest(unittest.TestCase):
             self.assertIn("<decisions>\n- notes live in one flat directory\n</decisions>", call["prompt"])
             self.assertNotEqual(call["label"], "verifier")
             self.assertTrue(call["agentType"].startswith("multi-agent-patterns:"))
+
+    def test_fifteen_long_findings_fit_the_notification(self):
+        long = "x" * 2000
+        results = {}
+        for dim in ("security", "simplicity", "edge-case"):
+            results["review:" + dim] = {"findings": [
+                dict(finding("major", line=i), issue=long, evidence=long, file="textkit/" + "d" * 60 + ".py")
+                for i in range(5)]}
+            results.update({"check:{}:{}".format(dim, i): check(True, "major", long) for i in range(5)})
+        out = self.run_workflow(results)["result"]
+        self.assertEqual(len(out["findings"]), 15)
+        self.assertLessEqual(len(json.dumps(out, separators=(",", ":"), ensure_ascii=False)), 7000)
+        self.assertTrue(all(f["issue"].endswith("…") for f in out["findings"]))
+
+    def test_short_fields_are_not_clipped(self):
+        out = self.run_workflow({"review:security": {"findings": [finding("major", issue="y" * 399)]},
+                                 "check:security:0": check(True, "major", "e" * 400)})["result"]
+        self.assertEqual((out["findings"][0]["issue"], out["findings"][0]["verifier_evidence"]), ("y" * 399, "e" * 400))

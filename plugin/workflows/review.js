@@ -12,6 +12,14 @@ const DIMENSIONS = ['security', 'simplicity', 'edge-case']
 const MAX_PER_DIMENSION = 5
 // A refutation needs at least this much evidence; must match MIN_EVIDENCE_CHARS in on_verdict.py.
 const MIN_EVIDENCE_CHARS = 20
+// The task-notification truncates <result> at about 8000 characters (observed in v2.1.333), and a
+// truncated result does not parse. Text fields start at MAX_FIELD_CHARS and shrink until the
+// result fits RESULT_BUDGET. The verdict hook can still read an oversized result from the
+// workflow record (plugin/hooks/on_verdict.py).
+const MAX_FIELD_CHARS = 400
+const MIN_FIELD_CHARS = 60
+const RESULT_BUDGET = 7000
+const TEXT_FIELDS = ['issue', 'evidence', 'verifier_evidence']
 
 const FINDINGS_SCHEMA = {
   type: 'object',
@@ -50,6 +58,20 @@ if (!args || typeof args.original_task !== 'string' || !args.original_task.trim(
 }
 const decisions = typeof args.decisions === 'string' && args.decisions.trim() ? args.decisions : '(none recorded)'
 const context = `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n\n`
+
+// Counts code points, like Python's len(), so the hook could reproduce the cut.
+function clip(text, max) {
+  const chars = Array.from(text)
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '\u2026' : text
+}
+
+function clipFields(f, max) {
+  const out = { ...f }
+  for (const k of TEXT_FIELDS) {
+    if (typeof out[k] === 'string') out[k] = clip(out[k], max)
+  }
+  return out
+}
 
 const rank = s => SEVERITIES.indexOf(s)
 const lessSevere = (a, b) => (rank(a) >= rank(b) ? a : b)
@@ -125,11 +147,20 @@ const cappedBlocking = results.reduce((n, r) => n + r.capped_blocking, 0)
 // The verdict is derived here, never taken from a model. Unverified and capped blocker/major
 // findings count as blocking: a finding nobody could check never yields an APPROVE.
 const blocking = cappedBlocking > 0 || findings.some(f => BLOCKING.includes(f.severity))
-return {
-  verdict: blocking ? 'CHANGES_REQUESTED' : 'APPROVE',
-  findings,
-  refuted,
-  unverified: findings.filter(f => f.status === 'unverified').length,
-  capped,
-  capped_blocking: cappedBlocking,
+function build(max) {
+  return {
+    verdict: blocking ? 'CHANGES_REQUESTED' : 'APPROVE',
+    findings: findings.map(f => clipFields(f, max)),
+    refuted: refuted.map(f => clipFields(f, max)),
+    unverified: findings.filter(f => f.status === 'unverified').length,
+    capped,
+    capped_blocking: cappedBlocking,
+  }
 }
+let max = MAX_FIELD_CHARS
+let out = build(max)
+while (JSON.stringify(out).length > RESULT_BUDGET && max > MIN_FIELD_CHARS) {
+  max = Math.max(MIN_FIELD_CHARS, Math.floor(max * 0.8))
+  out = build(max)
+}
+return out

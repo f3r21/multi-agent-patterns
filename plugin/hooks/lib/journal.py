@@ -9,6 +9,19 @@ import json
 import os
 
 VERIFIER_LABEL = "verifier"  # must match the agent label in plugin/workflows/verify.js
+MAX_ISSUE_CHARS = 400  # must match plugin/workflows/verify.js, which cuts each issue to this length
+
+
+def clip(text, limit):
+    """Same cut as clip() in the workflows: code points, with an ellipsis."""
+    return text[:limit - 1] + "\u2026" if isinstance(text, str) and len(text) > limit else text
+
+
+def clipped_findings(findings):
+    """The verifier's full findings as verify.js returns them."""
+    if not isinstance(findings, list):
+        return findings
+    return [dict(f, issue=clip(f.get("issue"), MAX_ISSUE_CHARS)) if isinstance(f, dict) else f for f in findings]
 
 
 def workflows_dir(payload):
@@ -60,6 +73,6 @@ def check_pass(payload, verdict):
         return "the stored PASS is not from this session's latest verifier run ({})".format(wf_run_id)
     result = entry.get("result") or {}
     if entry.get("sessionId") != payload.get("session_id") or result.get("verdict") != "PASS" \
-            or result.get("findings") != verdict.get("findings"):
+            or clipped_findings(result.get("findings")) != verdict.get("findings"):
         return "the stored PASS does not match the verifier's result in the journal ({})".format(wf_run_id)
     return None
