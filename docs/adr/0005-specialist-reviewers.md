@@ -66,6 +66,8 @@ teams-lab (`docs/research/teams-lab-results.md`):
 
 ## Consequences
 - **Capability ceiling on small diffs (M1 calibration, ADR-0009).** On the ~75-line textkit case, the no-plugin baseline found all 3 defects with exact lines and confirmed no decoy in 3/3 runs, for USD 0.17 per run. For changes of that size the pattern cannot beat one agent on detection. Its expected value lies in large diffs (`review-arxiv`). If that case also sits at the ceiling, the pattern is judged on false positives, consistency and cost (ADR-0009, *Ceiling exit*).
+- **Second ceiling (M1, ADR-0009).** The 511-line, 8-file `review-arxiv-listener` change was also reviewed completely by the baseline: 3/3 defects, 0 decoys, USD 0.31. Pattern 5 detection is recorded as at the ceiling for diffs up to this size. The pattern is now measured with `review-arxiv-listener-guided` on consistency, false positives and USD per detected defect.
+- **Discovery.** The model did not choose `/review` on its own in any of 3 runs over 2 cases, with or without the rewritten `whenToUse`. The workflow is reliable once it is invoked (the mechanics case), but invoking it needs an explicit trigger: the user, a skill, or the decision-tree skill planned for M4.
 - Cost: one finder per dimension plus one verifier per finding; cap findings per dimension to bound it.
 - Debate mode costs lead context and requires agent teams; without `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` only the workflow mode exists.
 - Workflow mode is fully covered by `claude plugin eval` (ADR-0009).
