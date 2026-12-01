@@ -1,0 +1,20 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Workflow",
+  "tool_input": {
+    "name": "multi-agent-patterns:verify",
+    "args": {
+      "original_task": "Implement slugify in textkit/slug.py so all tests pass.",
+      "decisions": "- Keep the public signature slugify(text: str) -> str."
+    }
+  },
+  "tool_use_id": "toolu_fixture_06"
+}

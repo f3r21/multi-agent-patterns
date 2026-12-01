@@ -1,0 +1,9 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/fixture/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/workspace/textkit-fixture",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "permission_mode": "auto",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>wfixture01</task-id>\n<tool-use-id>toolu_fixture_06</tool-use-id>\n<output-file>/home/user/.claude/projects/fixture/tasks/wfixture01.output</output-file>\n<status>completed</status>\n<summary>Workflow \"multi-agent-patterns:verify\" completed</summary>\n<result>{\"verdict\":\"PASS\",\"findings\":[]}</result>\n<diagnostics>/home/user/.claude/projects/fixture/workflows/wf_fixture-0001/journal.jsonl</diagnostics>\n<usage>agents_done: 1, agents_error: 0</usage>\n</task-notification>"
+}
