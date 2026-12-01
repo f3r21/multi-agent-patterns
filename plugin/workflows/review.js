@@ -1,7 +1,7 @@
 export const meta = {
   name: 'review',
-  description: 'Pattern 5: specialist reviewers find issues in the working-tree diff, a fresh verifier checks each finding, and code derives APPROVE or CHANGES_REQUESTED',
-  whenToUse: 'To review uncommitted changes before they are accepted. Pass args {original_task, decisions?}. Launch it with the Workflow tool so the plugin hook can bind the review to the diff.',
+  description: 'Review uncommitted code changes: security, simplicity and edge-case specialists find issues, a fresh verifier checks each one, and the result is APPROVE or CHANGES_REQUESTED',
+  whenToUse: "When asked to review, audit or check a change or diff before accepting it (e.g. 'review these changes'). Pass args {original_task: the request the change implements, verbatim, decisions?}. Launch it with the Workflow tool and wait for its result.",
   phases: [{ title: 'Find' }, { title: 'Verify' }],
 }
 
