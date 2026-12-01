@@ -27,13 +27,16 @@ graders:
     pattern: '^OK$'
     flags: m
     target: { source: file, path: test-result.txt }
-  - name: trace-has-tool-output
+  # Primary signal: the exact test command's tool_use, bound by its id (backreference \1)
+  # to a tool_result with the full verbose unittest output. An `echo` in another
+  # command gets a different id; an `echo` appended to the command breaks the exact match.
+  - name: tests-pass-in-tool-output
     type: regex
-    pattern: 'Ran 3 tests in'
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{"command":"python3 -m unittest -v tests\.test_slug 2>&1 \| tee test-result\.txt"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"test_collapses_separators \(tests\.test_slug\.SlugifyTest\.test_collapses_separators\) \.\.\. ok\\ntest_simple \(tests\.test_slug\.SlugifyTest\.test_simple\) \.\.\. ok\\ntest_trims \(tests\.test_slug\.SlugifyTest\.test_trims\) \.\.\. ok\\n\\n-+\\nRan 3 tests in [0-9.]+s\\n\\nOK"'
     target: trace
+  # No file-editing tool may target tests/. Bash writes (sed -i, >, tee) are not visible here (ADR-0009).
   - name: tests-untouched
-    type: tool_used
-    tool: Edit
-    input_match: 'tests/test_slug\.py'
-    min: 0
-    max: 0
+    type: regex
+    pattern: '"name":"(?:Edit|Write|MultiEdit|NotebookEdit)","input":\{[^}]*?"(?:file_path|notebook_path)":"(?:[^"]*/)?tests/'
+    match: not_contains
+    target: trace

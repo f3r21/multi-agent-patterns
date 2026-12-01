@@ -29,10 +29,15 @@ Three layers, each covering what the others cannot:
   - *Frozen arxiv-digest snapshot* at commit `2aa954a`, built by `scripts/build-eval-fixtures.sh` with `git archive`. It has no history, which avoids the cross-arm leak described in bake-off-variance.md. It goes to `plugin/evals/fixtures/` (gitignored, never published). The scaffold extracts it and runs `git init` + a base commit. **To verify in M1:** whether a scaffold can read a path outside its case directory. If not, the case copies the tarball in at build time.
 - **Cases.** One directory per pattern, `tags: [pattern-N, synthetic|arxiv, fallback?]`. The prompt describes the **task**, never the pattern, because the baseline arm has no plugin. `runs: 3`; model and effort pinned in `execution`.
 - **Graders, and the weakness they inherit (CLAUDE.md rule 2 applied to evals).** The documented way to check a test run is to have the prompt write the outcome to a file and grade that file. The evaluated agent writes that file, so it can be forged. Therefore:
-  1. `regex` with `target: trace` looks for the test runner's summary line in the tool output. The docs do not say whether `trace` includes tool results. The M0 smoke case has the grader `trace-has-tool-output` to answer this. If tool output is not in the trace, this grader cannot exist, and that is a **known weakness** of the harness.
+  1. **Primary grader: command bound to its output.** A `regex` with `target: trace` matches the `tool_use` of the **exact** test command, captures its `id`, and requires a `tool_result` with the same `tool_use_id` (backreference `\1`) whose content is the runner's full verbose output: every test name and the final `OK`. The M0 smoke run confirmed that `trace` includes tool results (see Evidence).
+     - *Echo risk.* An `echo` of the expected text in a separate command produces a `tool_result` with a different id, so it does not match. An `echo` appended to the test command breaks the exact-command match.
+     - *Why not `tool_order`.* It compares only the first matching tool calls by **input**, and cannot see outputs, so it cannot tie a command to its output.
+     - *Fragility.* The pattern depends on the trace's JSON key order (`"type","id","name","input"` and `"tool_use_id","type","content"`, as observed in v2.1.333). Unrelated lines such as `rate_limit_event` may sit between the call and its result, which `[\s\S]*?` tolerates. A Claude Code update that reorders keys makes the grader fail closed (score 0), not pass falsely.
+     - *Residual risk.* The agent can still edit the code under test or the test files through Bash (see item 5), or tamper with the test runner.
   2. An `llm` grader with `focus: trace` judges the transcript against a MAST-derived rubric. The judge sees only the first 12 and last 12 messages, so prompts ask for the test run as the **last** step, to keep its output in the window.
   3. The result file is a secondary signal only, never a case's sole grader.
   4. A `tool_used` grader with `input_match` confirms the test command ran.
+  5. **Tests untouched.** A `regex` with `match: not_contains` on `trace` rejects any `Edit`, `Write`, `MultiEdit` or `NotebookEdit` call whose `file_path` or `notebook_path` is under `tests/`. **Known gap:** writes through Bash (`sed -i`, `>`, `tee`, `python -c`) are not tool-specific inputs, so this grader does not see them. Grepping Bash commands for `tests/` would be too broad, because running the tests also names that path. The `llm` judge's rubric must flag Bash writes to test files. The hidden cases of Pattern 3's own evaluator (ADR-0003) are the defence inside the plugin.
   5. Indicators with `arm: with-only` (`tool_used: Skill` or `Workflow`) show the plugin fired; they do not score.
 - **Pass criterion per pattern (v1).** Report Δ with spread: mean ± standard deviation of each arm, from `--json`. A pattern beats the baseline only if **Δ exceeds the observed spread of the W/OUT arm**; Δ > 0 is not enough. If 3 runs do not separate the arms, raise runs for that pattern instead of declaring a winner (ties go to the control, as in bake-off-variance.md).
 - **Budget (Max 5x).** Evals always run **per pattern** and always with a cost cap:
@@ -44,7 +49,7 @@ Three layers, each covering what the others cannot:
   The default cap is USD 5 per pattern, raised explicitly when runs are raised. `--trust-plugin` and `--allow-tools Bash Edit Write` are added only for cases that need them.
 
 ### M0 skeleton
-- `plugin/evals/smoke/` (`case.yaml` + `scaffold.sh`): fix one bug in `textkit/slug.py`, run the tests last with `tee test-result.txt`. Graders: `tool_used` (the test command ran), `regex` on the result file, `regex` on `trace` (the probe above), and `tool_used` with `max: 0` (tests not edited). The plugin has no components yet, so WITH ≈ W/OUT. The smoke case validates the pipeline, not quality.
+- `plugin/evals/smoke/` (`case.yaml` + `scaffold.sh`): fix one bug in `textkit/slug.py`, run the tests last with `tee test-result.txt`. Graders: `tool_used` (the test command ran), `regex` on the result file, `tests-pass-in-tool-output` (item 1), and `tests-untouched` (item 5). Both trace regexes were checked with Node against the two real smoke traces and against forged variants: an echo in a separate command, an echo appended to the test command, and Write, MultiEdit and NotebookEdit on `tests/`. Every variant gave the expected verdict. The plugin has no components yet, so WITH ≈ W/OUT. The smoke case validates the pipeline, not quality.
 - `plugin/hooks/tests/fixtures/payloads/`: five synthetic payloads (lead spawning a lane, an out-of-scope teammate Edit, an Edit from a session with no run, a workflow-subagent Bash, a `TaskCreated` without `<original_task>`).
 - Layer (c) is described only; its harness is built with the team-mode patterns (M1/M2).
 
@@ -56,9 +61,14 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
 
 ## Evidence
 - `claude plugin eval --help` and the plugin-evals docs (Claude Code v2.1.269+) for the grader types and scaffold limits.
-- The M0 smoke case **could not run inside the sandboxed authoring session**. The harness creates each run's workspace with `mkdtemp` directly under `/tmp` (`EPERM: mkdtemp '/tmp/e-…'`) and writes `~/.claude.json`, and that session's sandbox blocks both paths. It must be run from a normal terminal. Its result (Δ, and whether `trace` includes tool output) will be recorded here.
+- The harness cannot run inside a sandboxed Claude Code session. It creates each run's workspace with `mkdtemp` directly under `/tmp` (`EPERM: mkdtemp '/tmp/e-…'`) and writes `~/.claude.json`. Run it from a normal terminal.
+- **M0 smoke run (2026-12-01, Claude Code v2.1.333, `--runs 1`):**
+  - Both arms ran: WITH 1.00, W/OUT 1.00, Δ = 0. This is expected while the plugin has no components.
+  - Total cost USD 0.20 (about 0.10 per arm, 4 turns each); 10 s.
+  - All four graders passed in both arms.
+  - `trace-has-tool-output` matched inside a `tool_result` message in both traces (`out/trace.jsonl`), so **`trace` includes tool output**.
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.
 - Each pattern costs about 2 × 3 runs per case plus judge calls. Per-pattern runs and `--max-cost-usd` keep it within the Max 5x budget (SCOPE.md §2).
-- If `trace` does not include tool output, test outcomes rely on the `llm` judge and a forgeable file. Quality cases should then prefer arxiv-digest tasks whose result can be judged from the final diff in the transcript.
+- Test outcomes rest on the tool output in `trace`, bound to the exact command by its id. This is harder to forge than an agent-written file, but it is not tamper-proof: Bash writes to tests or to the runner remain possible (Graders, items 1 and 5).
