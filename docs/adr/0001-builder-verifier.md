@@ -48,6 +48,13 @@ teams-lab (`docs/research/teams-lab-results.md`):
 - T4c: the gate rejected a PASS from an earlier diff (`Stale verdict: 6c8a083c5c3a → a33bbd4f2f41`); a new verifier unblocked the close.
 - T4b: the lead launched the verifier before closing.
 
+M1 interactive test (`docs/research/m1-interactive-test.md`):
+- **Stale verdict worked.** An edit after the PASS blocked `TaskCompleted`.
+- **A false negative.** The verifier ran the tests, so Python wrote untracked `__pycache__/*.pyc` in a fixture with no `.gitignore`. The diff hash changed, and the verdict was discarded as "the code changed during verification".
+  - Fix: `diff_hash` now skips the generated artifacts listed in `plugin/hooks/config.json` `hash_exclude` (`__pycache__/`, `*.pyc`, tool caches, `node_modules/`, `.DS_Store`, `.coverage`). The exclusion applies both to untracked files and to the `git diff` pathspec.
+  - Untracked files are **not** ignored wholesale: a new source file from the builder must change the hash. Ignoring all of them is the `_capture_diff` bug of Antigravity v1.2.0.
+  - Regression tests: `plugin/hooks/tests/test_diff_hash.py`.
+
 m1-spike (`docs/research/m1-spike-results.md`, Q3): two runs of a one-agent workflow. A marker that exists only in the script's `return` appeared in the `<task-notification>` `UserPromptSubmit`. The marker was not in `SubagentStop`, which has no `last_assistant_message` for schema agents, or in `Notification`, which never fired `agent_completed`.
 
 ## Validation
