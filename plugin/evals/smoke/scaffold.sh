@@ -39,6 +39,9 @@ if __name__ == "__main__":
     unittest.main()
 EOF
 
+# Generated artifacts stay out of git status (the plugin's diff hash also excludes them; ADR-0001).
+printf '__pycache__/\n' > .gitignore
+
 git init -q
 git add -A
 git -c user.name=eval -c user.email=eval@example.invalid commit -qm "fixture: textkit baseline"

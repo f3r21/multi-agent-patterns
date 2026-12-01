@@ -17,7 +17,8 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 | `SessionEnd` | `on_session_end.py` | End the run (does not fire on a crash; the TTL covers that) |
 
 - `lib/run_state.py`: the run state API (`guarded_run`, `start`, `update`, `end`, `adopt`), with `flock` and atomic writes.
-- `lib/diff_hash.py`: hash of tracked diff vs `HEAD` + untracked files, ignoring `.team/` and `.claude/`.
+- `lib/diff_hash.py`: hash of tracked diff vs `HEAD` + untracked files. It ignores `.team/`, `.claude/` and the generated artifacts in `config.json` `hash_exclude`, so running tests does not invalidate a verdict. New source files still count.
+- `lib/journal.py`: finds the latest verifier result in the session's workflow journals.
 - `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`). It cannot write verdicts.
 - One script per event, because hooks matching the same event run concurrently.
 - No environment variables for configuration. Paths come from the payload or `CLAUDE_PROJECT_DIR`, and tunables come from `config.json`.
