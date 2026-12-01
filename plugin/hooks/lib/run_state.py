@@ -13,8 +13,9 @@ import time
 PREFIX = "multi-agent-patterns:"
 HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_CTL = os.path.join(HOOKS_DIR, "run_ctl.py")
-# Ephemeral run opened by /verify outside a pattern run: holds pending_verify only.
-EPHEMERAL = "verify"
+# Workflows that open an ephemeral run when launched outside a pattern run. Each one keeps its
+# launch in pending_<name>, and the run ends once no pending_* is left.
+EPHEMERAL = ("verify", "review")
 
 
 class StateError(Exception):
@@ -161,6 +162,7 @@ def start(root, sid, pattern, cwd):
             "cwd": cwd,
             "owners": {},
             "pending_verify": None,
+            "pending_review": None,
             "verdict": None,
             "iterations": 0,
         }

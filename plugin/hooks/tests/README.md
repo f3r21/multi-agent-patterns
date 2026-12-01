@@ -6,4 +6,6 @@ Run with `python3 -m unittest discover -s plugin/hooks/tests`. Each test runs th
 `fixtures/payloads/` holds synthetic hook payloads in the real format captured in
 `prototypes/teams-lab/logs/` (Claude Code v2.1.333): the lead has no `agent_type`, teammates carry their
 name in `agent_type`, workflow subagents use `agent_type: workflow-subagent`, and all agents of one
-session share `session_id`. Session `...0001` has an active run (seeded by each test), `...0002` has none, and `...0003` is a fork. Payloads for `UserPromptExpansion`, `Workflow` launch and `<task-notification>` follow the M1 spike (`docs/research/m1-spike-results.md`).
+session share `session_id`. Session `...0001` has an active run (seeded by each test), `...0002` has none, and `...0003` is a fork. Payloads for `UserPromptExpansion`, `Workflow` launch and `<task-notification>` follow the M1 spike (`docs/research/m1-spike-results.md`). The `*_review*` payloads are the same events for `/review` (`toolu_fixture_07`, `wfixture02`).
+
+`test_verify_workflow.py` and `test_review_workflow.py` run the workflow scripts under Node with stubbed `agent()`, `parallel()` and `pipeline()`; they are skipped when `node` is missing.
