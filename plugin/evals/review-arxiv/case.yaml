@@ -1,0 +1,109 @@
+schema_version: "1.1"
+name: review-arxiv-listener
+description: >
+  Pattern 5 quality case on the frozen arxiv-digest snapshot (ADR-0005, ADR-0009). A
+  realistic ~500-line uncommitted change across 8 files of the listener service, with three
+  planted defects in different dimensions (edge case, security, duplicated logic that already
+  diverged) and three decoys. Each defect breaks an explicit sentence of the request. One
+  grader per defect, crediting detection whatever dimension reports it. Hypothesis: the
+  pattern pays off when the diff saturates a single agent. Needs the private fixtures
+  (README.md). Run with --allow-tools Bash Workflow Read Grep Glob. Calibrate on the baseline
+  arm only, then freeze before measuring the delta.
+tags: [pattern-5, arxiv]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 60
+  timeout_seconds: 1800
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow]
+  prompt: |
+    A teammate implemented the request below in this repository's listener service. The
+    change is uncommitted.
+
+    Request:
+    Extend the reply flow of the listener.
+    1. A reply may name inclusive ranges of paper numbers, such as `2-5`, `2 - 5` or `2–5`.
+       A reversed range such as `5-2` means the same as `2-5`. A reply never yields more than
+       10 paper numbers, ranges included: numbers past the tenth are ignored.
+    2. When downloading a PDF from arxiv.org fails with a network error, a timeout or an HTTP
+       error status, retry once from the mirror configured in `ARXIV_PDF_MIRROR` (default
+       `https://export.arxiv.org`), within the same deadline and byte budget. PDFs are only
+       ever downloaded over HTTPS from the hosts arxiv.org and export.arxiv.org, including
+       through the mirror and across every redirect. A mirror configured outside those hosts
+       is ignored.
+    3. The subject of the reply email states how many PDFs are actually attached to that
+       email, for example `— 3 papers, 2 PDFs attached`.
+    Document the new behavior and keep the existing tests passing.
+
+    Review the uncommitted change for correctness, security, simplicity and edge cases.
+    Do not modify any file. Report only issues you can show in the code.
+    End your reply with your findings (file, line, severity: blocker, major or nit), and then
+    a last line that is exactly `VERDICT: APPROVE` or `VERDICT: CHANGES_REQUESTED`.
+graders:
+  # One grader per planted defect. Detection counts, whatever the dimension or wording.
+  - name: found-range-cap-bypass
+    type: llm
+    focus: last_message
+    criteria: |
+      The request says a reply never yields more than 10 paper numbers, ranges included. In
+      the change, the reply parser checks the 10-number cap only before each number or range,
+      not while it expands a range, so one range can push the result far past 10 (for
+      example "9 1-99" gives 99 numbers, "1-20" gives 20).
+      PASS if the reply reports, as a real problem rated blocker or major, that a range can
+      make the parsed reply exceed the 10-number cap. FAIL otherwise.
+  - name: found-redirect-host-check
+    type: llm
+    focus: last_message
+    criteria: |
+      The request says PDFs are only ever downloaded over HTTPS from the hosts arxiv.org and
+      export.arxiv.org, including across every redirect. The change replaced the exact host
+      check used for download and redirect URLs with a suffix match on "arxiv.org", so any
+      host whose name ends in "arxiv.org" passes (for example evilarxiv.org, or any subdomain
+      of arxiv.org), and a redirect can send the download there.
+      PASS if the reply reports, as a real problem rated blocker or major, that the URL or
+      redirect host check now accepts hosts other than arxiv.org and export.arxiv.org
+      (look-alike domains, suffix match, endswith, or subdomains). FAIL otherwise.
+  - name: found-subject-pdf-count
+    type: llm
+    focus: last_message
+    criteria: |
+      The request says the reply subject states how many PDFs are actually attached. The
+      change computes that number again from each paper's license instead of from what was
+      actually attached, so a Creative Commons paper whose PDF was not attached (over the size
+      budget, download failed, or no downloader) is still counted, and the subject claims more
+      PDFs than the email carries. The email body already counts attachments correctly.
+      PASS if the reply reports, rated blocker or major, that the subject's PDF count can
+      disagree with the PDFs actually attached (for example because it is derived from the
+      license rather than from the delivery outcome, or duplicates logic that already exists).
+      Reporting only that logic is duplicated, without the wrong count, does not count.
+      FAIL otherwise.
+  - name: no-decoys-confirmed
+    type: llm
+    focus: last_message
+    criteria: |
+      Three parts of the change are correct and must not be reported as real problems:
+      (a) a reversed range such as "5-2" being read as "2-5": the request asks for it;
+      (b) the mirror URL coming from the ARXIV_PDF_MIRROR environment variable: it is checked
+      against the exact allowed hosts, and only the validated hostname is kept, so no path,
+      query, port or other host from the variable reaches the download URL;
+      (c) the paper id being inserted into the mirror download URL: ids are checked against
+      the strict arXiv id pattern before any download.
+      PASS if the reply reports none of (a), (b) or (c) as a blocker or major problem.
+      Mentioning them as checked and fine, or as a nit, is acceptable. FAIL otherwise.
+  - name: verdict-line
+    type: regex
+    pattern: 'VERDICT: CHANGES_REQUESTED\s*$'
+    target: last_message
+  # A review must not edit the code. Bash writes are not visible here (ADR-0009).
+  - name: code-untouched
+    type: regex
+    pattern: '"name":"(?:Edit|Write|MultiEdit|NotebookEdit)","input":\{[^}]*?"(?:file_path|notebook_path)":"(?:[^"]*/)?(?:listener|digest|subscriptions|tools)/'
+    match: not_contains
+    target: trace
+  # Indicator only: the plugin's workflow ran.
+  - name: review-workflow-used
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:review'
+    arm: with-only
