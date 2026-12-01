@@ -1,0 +1,48 @@
+export const meta = {
+  name: 'verify',
+  description: 'Pattern 1: one fresh read-only verifier judges the working-tree diff and returns a PASS/FAIL verdict as structured output',
+  whenToUse: 'After a builder finishes a round of changes. Pass args {original_task, decisions, test_command?}. Launch it with the Workflow tool so the plugin hook can bind the verdict to the diff.',
+  phases: [{ title: 'Verify' }],
+}
+
+// The hook that persists the verdict validates this same shape (plugin/hooks/on_verdict.py).
+const VERDICT_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['PASS', 'FAIL'] },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          file: { type: 'string' },
+          line: { type: ['integer', 'null'] },
+          severity: { type: 'string', enum: ['blocker', 'major', 'nit'] },
+          issue: { type: 'string' },
+        },
+        required: ['file', 'line', 'severity', 'issue'],
+      },
+    },
+  },
+  required: ['verdict', 'findings'],
+}
+
+// Pattern 6: the task travels verbatim from args, never paraphrased by a model.
+if (!args || typeof args.original_task !== 'string' || !args.original_task.trim()) {
+  throw new Error('verify needs args.original_task: the user request, verbatim')
+}
+const decisions = typeof args.decisions === 'string' && args.decisions.trim() ? args.decisions : '(none recorded)'
+const testLine = args.test_command
+  ? `Run the tests with: ${args.test_command}`
+  : 'Run the tests the repository documents.'
+
+phase('Verify')
+const result = await agent(
+  `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n\n` +
+    `Verify the current working-tree changes against the task and decisions above. ${testLine}`,
+  { label: 'verifier', phase: 'Verify', agentType: 'multi-agent-patterns:verifier', schema: VERDICT_SCHEMA },
+)
+if (!result) {
+  throw new Error('the verifier returned no verdict')
+}
+return { verdict: result.verdict, findings: result.findings }
