@@ -37,7 +37,9 @@ A **dynamic workflow** by default:
   - `on_verdict.py` persists `run.review` only if the diff hash is unchanged. It never touches the Pattern 1 `verdict` or `iterations`.
   - An ephemeral run ends once no `pending_*` is left, so a verify and a review launched together both land.
 - **Labels** are `review:<dim>` and `check:<dim>:<i>[:retry]`, never `verifier`, so the Pattern 1 journal cross-check (`lib/journal.py`) ignores review runs.
-- **Eval:** `plugin/evals/review/` (ADR-0009, layer a). Unit tests: `test_review_workflow.py` (Node, stubbed `agent()`) and `test_review.py` (hooks).
+- **Evals (ADR-0009, layer a):**
+  - `plugin/evals/review/` is the quality case: 3 real defects in different dimensions and 2 decoys, one grader per defect. It measures Δ.
+  - `plugin/evals/review-mechanics/` names the workflow in its prompt to check the infrastructure (launch, background result under `claude -p`, run opened by the hook). It does not measure Δ. Unit tests: `test_review_workflow.py` (Node, stubbed `agent()`) and `test_review.py` (hooks).
 
 ### Known gaps (for M3, Pattern 7)
 - Nothing gates on the review yet. Pattern 7 should require an `APPROVE` bound to the current diff hash, the way `TaskCompleted` requires a PASS.

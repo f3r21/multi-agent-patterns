@@ -45,6 +45,14 @@ Three layers, each covering what the others cannot:
   5. **Tests untouched.** A `regex` with `match: not_contains` on `trace` rejects any `Edit`, `Write`, `MultiEdit` or `NotebookEdit` call whose `file_path` or `notebook_path` is under `tests/`. **Known gap:** writes through Bash (`sed -i`, `>`, `tee`, `python -c`) are not tool-specific inputs, so this grader does not see them. Grepping Bash commands for `tests/` would be too broad, because running the tests also names that path. The `llm` judge's rubric must flag Bash writes to test files. The hidden cases of Pattern 3's own evaluator (ADR-0003) are the defence inside the plugin.
   5. Indicators with `arm: with-only` (`tool_used: Skill` or `Workflow`) show the plugin fired; they do not score.
 - **Pass criterion per pattern (v1).** Report Δ with spread: mean ± standard deviation of each arm, from `--json`. A pattern beats the baseline only if **Δ exceeds the observed spread of the W/OUT arm**; Δ > 0 is not enough. If 3 runs do not separate the arms, raise runs for that pattern instead of declaring a winner (ties go to the control, as in bake-off-variance.md).
+- **Mechanics cases vs quality cases.**
+  - A *quality* case describes the task, never the pattern, and measures Δ against the baseline.
+  - A *mechanics* case (`tags: [pattern-N, mechanics]`) names the plugin's workflow or skill in the prompt, to check the infrastructure: the workflow launches, its result arrives, the hooks fire. The baseline arm cannot follow that prompt, so a mechanics case **does not measure Δ**. Run it with `--ablation none` and never count it toward the pass criterion.
+- **Calibrate → freeze → measure.** A quality case is tuned against the **baseline arm only**:
+  1. **Calibrate.** Run the case with `--runs 1` and read only the W/OUT arm. If the baseline already gets every grader, make the case harder, then repeat. The WITH arm's results are never looked at while tuning: a case tuned until the plugin wins measures the tuning, not the plugin.
+  2. **Freeze.** Commit the case (prompt, scaffold, graders) before any run that measures Δ.
+  3. **Measure.** Run `runs: 3` (or more) on the frozen commit and report Δ against it. Changing the case afterwards restarts at step 1, and the earlier Δ no longer applies.
+- **One grader per expected detection.** When a case plants several defects, each gets its own grader, and the grader credits detection whatever agent or dimension reported it. Every defect must break an explicit sentence of the prompt's request, so the `llm` judge grades against the request and never has to argue about the spec.
 - **Budget (Max 5x).** Evals always run **per pattern** and always with a cost cap:
 
   ```bash
@@ -85,6 +93,13 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
   - All 4 graders passed in both arms: WITH 1.00 (3 turns) and W/OUT 1.00 (4 turns), **Δ = 0**.
   - Total cost USD 0.19.
   - This is the empty-plugin check required after any grader change, and it passed. The layer (a) pipeline is validated: plugin resolution, scaffold, baseline arm, trace graders bound to tool output, JSON report.
+
+- **Pattern 5 smoke (2026-12-01T21:23Z, Claude Code v2.1.333, `--runs 1`, `--keep-temp`, first `plugin/evals/review/` case, `results/pattern-5-smoke.json`):**
+  - WITH 1.00 and W/OUT 1.00, **Δ = 0**. Cost USD 0.42, 70 s.
+  - **In the WITH arm, `review-workflow-used` = 0.** The plugin was loaded, the `Workflow` tool was available and `multi-agent-patterns:review` was listed. The model still reviewed alone with 6 Bash calls. The trace has no `<task-notification>`, so the run did not show whether a background workflow returns its result under `claude -p`. That question moved to the `review-mechanics` case.
+  - **The baseline solved the case perfectly.** It found the collision and refuted the decoy, so the case sat at the capability ceiling (SCOPE.md §3.1) and could not show any gain. The case was replaced by a harder one, and that replacement is the reason for *Calibrate → freeze → measure*.
+  - The WITH arm wrote a stray `hello-world.md` into the repo through Bash, after a failed `mktemp`, then deleted it. `code-untouched` cannot see this, which is the known Bash gap of item 5.
+  - Follow-up: the `description`/`whenToUse` of `review.js` were rewritten to match requests like "review these changes".
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.
