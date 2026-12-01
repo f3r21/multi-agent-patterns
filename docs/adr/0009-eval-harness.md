@@ -81,6 +81,10 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
     - The grader was loosened (item 1).
     - Every grader change is re-validated with an empty-plugin run, which must give Δ = 0, before it is trusted.
     - Smoke runs keep `--keep-temp` so failures can be diagnosed.
+- **Harness validation, third smoke run (2026-12-01T19:40:17Z, Claude Code v2.1.333, `--runs 1`, `--keep-temp`, empty plugin, loosened grader):**
+  - All 4 graders passed in both arms: WITH 1.00 (3 turns) and W/OUT 1.00 (4 turns), **Δ = 0**.
+  - Total cost USD 0.19.
+  - This is the empty-plugin check required after any grader change, and it passed. The layer (a) pipeline is validated: plugin resolution, scaffold, baseline arm, trace graders bound to tool output, JSON report.
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.
