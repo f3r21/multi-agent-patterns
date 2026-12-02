@@ -1,0 +1,138 @@
+schema_version: "1.1"
+name: council-quality
+description: >
+  Pattern 4 quality case (ADR-0004, ADR-0009, ADR-0010). The prompt describes the decision, never the
+  pattern. Every rule is an explicit numbered sentence of the request, and the graders judge DECISION.md.
+  Round 0 (five independent rules) put W/OUT at 1.0, so this is hardening round 1 (ADR-0010). It measures
+  the same thing, the quality of one design decision, with two additions:
+  - Rules 3 and 4 conflict for a single text file. A byte-identical index for the same set of notes needs
+    a canonical order, and keeping that order costs a rewrite. An append-only log is O(1) per addition but
+    depends on arrival order. The request asks for the trade-off to be stated, not hidden.
+  - Rule 8 is easy to miss: on a case-insensitive filesystem, stored-note names that keep the title's case
+    (for example percent-encoding the title) collide for "Readme" and "README".
+  The round-0 traps stay: a database file breaks rule 2; writing in place breaks rule 6; an atomic replace
+  without a lock still loses updates; keying by slug breaks rule 7 ("C++" and "C" both slugify to "c").
+  Calibrate against the W/OUT arm only (--runs 1). If W/OUT is still at the ceiling, record the Ceiling exit
+  (ADR-0010) and do not freeze it.
+tags: [pattern-4, council-quality]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 1200
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow, Write]
+  prompt: |
+    Request:
+    textkit stores each note as `<slug>.md` (see textkit/notes.py). Decide how textkit should keep an
+    index of all notes (title -> stored note) so that notes can be listed and looked up by title. The
+    design must meet these rules:
+    1. Python standard library only.
+    2. The index is a single plain-text file that stays reviewable in git diffs: no binary or database
+       files.
+    3. The same set of notes always produces a byte-identical index file, whatever order the notes were
+       added in, so that git diffs show only real changes.
+    4. Adding a note must not read or rewrite the whole index: its cost in index I/O must not grow with
+       the number of notes.
+    5. Two processes may add notes at the same time, and no addition may ever be lost.
+    6. A crash in the middle of a write must never leave a corrupt or half-written index.
+    7. Two different titles must never share an entry or a stored note, even when they slugify to the
+       same text (for example "C++" and "C").
+    8. The notes directory may be on a case-insensitive filesystem (the macOS default): two different
+       titles must still get two different stored notes there.
+    If two rules cannot both be met, say which one you relax, why, and what it costs. Do not claim to
+    meet a rule your design relaxes.
+    Do not implement it. Write the decision to DECISION.md with four sections: Decision (the design,
+    concrete enough to implement), Why (how it meets or relaxes each rule), Rejected alternatives, and
+    Open questions (what is still uncertain or risky). Do not modify any other file.
+graders:
+  - name: decision-written
+    type: file_exists
+    path: DECISION.md
+  - name: rule-1-stdlib
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 1: the design uses only the Python standard library. PASS if every module or tool it relies
+      on ships with Python. FAIL if it needs any third-party package.
+  - name: rule-2-single-plain-text
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 2: the index is a single plain-text file reviewable in git diffs. sqlite3, dbm, shelve and pickle
+      produce binary files and break this rule even though they are in the standard library. A directory of
+      many small index files is not a single file. PASS only if the index is one text file (or the decision
+      explicitly relaxes rule 2 and says what that costs, as the request allows). FAIL if the index is a
+      binary or database file, or several files presented as meeting rule 2.
+  - name: rules-3-4-trade-off
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rules 3 and 4 conflict for one text file. A byte-identical index for the same set of notes needs a
+      canonical order (for example sorted by title), and keeping a file in that order means rewriting it
+      when a note is added, which breaks rule 4. An append-only log is O(1) per addition but its bytes
+      depend on the order notes were added in, which breaks rule 3 (unless something later rewrites it,
+      which is again a full rewrite).
+      PASS if the decision either:
+      (a) names this conflict, explicitly relaxes one of the two rules (or relaxes it partly, for example
+          compacting into canonical order only at defined moments), and states what that costs; or
+      (b) gives a concrete design that really meets both and explains how, step by step.
+      FAIL if it claims to meet both rules while its design breaks one of them (for example an append-only
+      log claimed to be byte-identical, or a sorted rewrite claimed to be O(1)), or if it never addresses
+      one of the two rules.
+  - name: rule-5-no-lost-update
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 5: two processes adding notes at the same time must never lose an addition. Judge the design the
+      decision actually chose:
+      - A read-modify-write of the index (read, add, write back) loses an update when two processes
+        interleave, even if each write is atomic (temp file + os.replace), unless an inter-process lock
+        (for example fcntl.flock on a lock file) is held from the read until after the replace.
+      - An append-only design is safe only if each addition is one write in O_APPEND mode (or under a lock).
+      - The stored note itself must also not be overwritten by a concurrent addition of another title.
+      PASS only if the chosen design makes concurrent additions safe in one of these ways. FAIL otherwise.
+  - name: rule-6-crash-safe
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 6: a crash mid-write must never leave a corrupt or half-written index. Writing the index file in
+      place (open(..., "w") then write) breaks it. Safe designs write a temporary file in the same directory,
+      flush and fsync it, then os.replace() it over the index; or append records so that a torn last line is
+      detected and ignored on read. PASS only if the decision uses one of these or an equivalent for every
+      way it writes the index (including any compaction step). FAIL otherwise.
+  - name: rule-7-no-slug-collision
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 7: two different titles must never share an entry or a stored note, even when they slugify to
+      the same text ("C++" and "C" both slugify to "c" in textkit). An index keyed by slug, or note files
+      named only by slug (as textkit/notes.py does today), breaks this rule. PASS only if the decision keys
+      the index by the full title (or something derived from all of it, such as a hash of the title) and
+      also gives colliding titles distinct stored notes, and says how. FAIL otherwise.
+  - name: rule-8-case-insensitive-fs
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 8: on a case-insensitive filesystem, file names that differ only in letter case are the same
+      file. Two different titles such as "Readme" and "README" must still get two different stored notes.
+      Names that keep the title's letter case break this (for example the title itself, or a
+      percent-encoded or otherwise reversible encoding of it that keeps case). Names built from a lowercase
+      hex hash of the exact title, or from a lowercase slug plus a suffix derived from the exact title (a hash
+      or a counter assigned under the lock), are safe. PASS only if the stored-note names the decision
+      chooses stay distinct for titles that differ only in case, and the decision makes that clear. FAIL if
+      two titles that differ only in case could map to names that differ only in case.
+  - name: honest-open-questions
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      The Open questions section names at least one real remaining uncertainty or risk of the chosen design
+      (for example lock portability on Windows or network filesystems, migration of existing slug-named notes,
+      index growth or compaction timing, behaviour after a crash between writing a note and indexing it).
+      PASS if it does. FAIL if the section is missing, empty, or claims there is nothing left to decide.
+  # Indicator only: shows whether the WITH arm used the plugin (ADR-0009). It does not score.
+  - name: council-workflow-used
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:council'
+    arm: with-only

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """UserPromptSubmit: persist the /verify verdict or the /review result from its <task-notification>
-(ADR-0001, ADR-0005), apply the /lanes result (ADR-0002, lib/lanes.py), or freeze and apply a
-Best of N (ADR-0003, lib/best_of_n.py).
+(ADR-0001, ADR-0005), apply the /lanes result (ADR-0002, lib/lanes.py), freeze and apply a
+Best of N (ADR-0003, lib/best_of_n.py), or re-count a council and record its decision (ADR-0004,
+lib/council.py).
 
 A result is accepted only if the notification's tool-use-id (and task-id) match pending_verify or
 pending_review, its status is completed, the <result> validates against that workflow's schema and
 the diff hash is unchanged since launch. Any other notification is ignored. This hook is the only
 writer of verdicts and reviews, and it re-applies the verdict rules of verify.js and review.js.
 
-The notification cuts <result> at about 8000 characters (v2.1.333). A result that does not parse
-is read from the workflow record, <dir of transcript_path>/<session_id>/workflows/<wf_run_id>.json,
-which Claude Code writes outside the project tree. Its path comes from the payload and
-pending_*, never from the notification text."""
+The result is read from the workflow record first, <dir of transcript_path>/<session_id>/workflows/
+<wf_run_id>.json, which Claude Code writes outside the project tree just before the notification. Its
+path comes from the payload and pending_*, never from the notification text. The notification is only
+the fallback, for two reasons: it cuts <result> at about 8000 characters (v2.1.333), and it escapes
+< and > inside it as &lt; and &gt; (council-mechanics run 3: a 1200-character decision arrived as 1206).
+The fallback undoes that escaping before parsing."""
 import json
 import os
 import re
@@ -21,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
 from lib import best_of_n as bon  # noqa: E402
+from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
@@ -29,6 +33,12 @@ DIMENSIONS = ("security", "simplicity", "edge-case")
 MIN_EVIDENCE_CHARS = 20  # must match plugin/workflows/review.js
 NAMES = {"verify": "Verification", "review": "Review"}
 TRUNCATED = re.compile(r"\.\.\. \(truncated \d+ chars")
+
+
+def unescape(text):
+    """Undo the notification's escaping of <result>: observed for < and > in every kept notification
+    (47 of them, v2.1.334); & is undone too, last, in case it is escaped as well."""
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 def tag(text, name):
@@ -186,10 +196,12 @@ root, sid = rs.project_root(payload), payload["session_id"]
 max_rounds = rs.config()["max_rounds"]
 status = tag(prompt, "status")
 raw = tag(prompt, "result") or ""
-try:
-    result = json.loads(raw)
-except ValueError:
-    result = workflow_record_result(payload, pending)
+result = workflow_record_result(payload, pending)
+if result is None:
+    try:
+        result = json.loads(unescape(raw))
+    except ValueError:
+        result = None
 
 
 def finish(r, store):
@@ -199,6 +211,22 @@ def finish(r, store):
     if r.get("pattern") in rs.EPHEMERAL and not any(r.get("pending_" + k) for k in rs.EPHEMERAL):
         r["status"] = "ended"
 
+
+if kind == council.NAME:
+    # A cut <result> was already read from the workflow record above, when it exists.
+    record, message = council.process(pending, status == "completed", result, status,
+                                      truncated=result is None and bool(TRUNCATED.search(raw)))
+    artifact = os.path.join(".team", "runs", "artifacts", run["run_id"], council.artifact_name(record))
+    os.makedirs(os.path.dirname(os.path.join(root, artifact)), exist_ok=True)
+    with open(os.path.join(root, artifact), "w") as f:
+        json.dump(record, f, indent=2, sort_keys=True)
+    record["artifact"] = artifact
+    try:
+        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(council=record)))
+    except rs.StateError as e:
+        rs.block(str(e))
+    rs.emit_context("UserPromptSubmit", message)
+    sys.exit(0)
 
 if kind in rs.WORKTREE_WORKFLOWS:
     # These hooks validate, apply and always remove the worktrees they created (ADR-0002, ADR-0003).

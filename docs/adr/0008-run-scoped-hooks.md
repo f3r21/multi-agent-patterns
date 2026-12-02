@@ -58,6 +58,7 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
 7. **No configuration through environment variables.**
    - Hooks get every path from the payload (`cwd`, `session_id`, `transcript_path`), `CLAUDE_PROJECT_DIR` or `CLAUDE_PLUGIN_ROOT`.
    - A variable exported in the user's shell does not reach hooks in daemon-launched sessions.
+   - It does not reach Claude Code itself there either: in the M2 lanes checklist (`docs/research/m2-lanes-interactive.md`, finding (a)), `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` as a shell prefix did not enable agent teams. The project settings' `env` key did. Setup instructions therefore use `env` in `.claude/settings.json`, never a shell prefix.
    - Any tunable value (TTL, `max_rounds`) lives in a plugin file or in the run state.
 8. **Implementation notes (M1).**
    - **One script per event.** Hooks that match the same event run concurrently, so a single script per event keeps the order deterministic (for example, start the run, then record `pending_verify`). Every read-modify-write of a run file holds an `flock` and writes atomically (temp file + `os.replace`).

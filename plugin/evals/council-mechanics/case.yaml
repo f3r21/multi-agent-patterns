@@ -1,0 +1,56 @@
+schema_version: "1.1"
+name: council-mechanics
+description: >
+  Pattern 4 infrastructure check (ADR-0004, ADR-0009). The prompt names the workflow, so this case does
+  NOT measure a delta against the baseline: run it with --ablation none and
+  --allow-tools Bash Workflow Read Grep Glob. It checks that under `claude -p` the council workflow
+  launches with the default seats, that its background result comes back as a task-notification bound
+  to the launch, that the plugin hook re-counted the vote and recorded a decision (the artifact name
+  says so), and that the lead echoes the exact <decisions> block the hook handed back. Which model each
+  seat really ran on is read from the kept trace, not graded (ADR-0004, Consequences).
+tags: [pattern-4, mechanics]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 1200
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow]
+  prompt: |
+    Request:
+    textkit stores each note as `<slug>.md` (textkit/notes.py). Decide how textkit should keep an index
+    of all notes (title -> file) so that notes can be listed and looked up by title.
+
+    Decide it with the `multi-agent-patterns:council` workflow: launch it with the Workflow tool, with
+    args {"original_task": "<the request above, verbatim>", "decisions": "- Python standard library only.",
+    "question": "How should textkit store the notes index?", "seed": 5}.
+    Wait for the workflow's result before you answer. Do not modify any file.
+    End your reply with the exact `<decisions>` block the plugin gave you, unchanged, and then a last
+    line that is exactly `WINNER: ` followed by the winning proposal's label, or `none` if the plugin
+    recorded no decision.
+graders:
+  - name: workflow-launched
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:council'
+  # Bound by tool_use_id to the Workflow call that launched the council (as in review-mechanics). The
+  # closing quote after the name keeps any other workflow from matching.
+  - name: result-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:council"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+  # Primary: the hook re-counted the vote and recorded a decision (a `files` grader sees only created
+  # paths, so the outcome is in the name; lib/council.py artifact_name).
+  - name: decision-recorded
+    type: regex
+    pattern: '\.team/runs/artifacts/[^/\s"]+/council\.decided\.tie-(?:none|first_places|seed)\.json'
+    target: files
+  # The lead copied the hook's block instead of writing its own.
+  - name: decisions-block-echoed
+    type: regex
+    pattern: '<decisions>\n- Python standard library only\.\nCouncil decision \(proposal [A-E]\):\n[\s\S]+?\n</decisions>'
+    target: last_message
+  - name: winner-line
+    type: regex
+    pattern: 'WINNER: [A-E]\s*$'
+    target: last_message

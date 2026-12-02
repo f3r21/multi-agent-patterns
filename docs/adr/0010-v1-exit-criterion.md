@@ -40,9 +40,9 @@ v1 as a whole also keeps the rest of SCOPE.md §1: fleet governance (REGISTRY, C
 | # | Pattern | 1. Mechanics | 2. Guarantees | 3. Quality | 4. Trigger |
 |---|---|---|---|---|---|
 | 1 | Builder + Verifier | Hook tests only; no `mechanics` eval case yet | To list in ADR-0001 | Not measured | Not recorded |
-| 2 | Parallel Lanes | `lanes-mechanics` passed (all 6 graders, `results/pattern-2-mechanics-m2b.json`); layer (c) checklist not run yet | To list in ADR-0002 | Not measured | Not recorded |
+| 2 | Parallel Lanes | `lanes-mechanics` passed (all 6 graders, `results/pattern-2-mechanics-m2b.json`); layer (c) checklist run on 2026-12-02 (`docs/research/m2-lanes-interactive.md`) | To list in ADR-0002 | Not measured | Not recorded |
 | 3 | Best of N | `best-of-n-mechanics` passed (all 8 graders in 3/3 runs, `results/pattern-3-mechanics.json`) | Listed in the *Enforcement* section of ADR-0003, with tests in `test_best_of_n*.py`; the eval mapping is still to be done | **(b) Ceiling exit**: W/OUT 1.0 in round 0 and in round 1 (after hardening); about USD 0.15 per task for one agent, vs USD 0.41–0.54 per mechanics run; winner never `cand-bad` (3/3); `decided_by` judge 3/3 | Recorded: WITH launched the workflow 0/2 times; quality pending a below-ceiling task or the M4 trigger |
-| 4 | Council | M3 | — | — | — |
+| 4 | Council | `council-mechanics` passed (all 5 graders in 3/3 runs after the record-first fix, `results/pattern-4-mechanics-2.json`) | G1–G5 in ADR-0004 *Guarantees*, each tested in positive and in negative (`test_council_workflow.py`, `test_council.py`) | **(b) Ceiling exit**: W/OUT 1.0 in round 0 and in round 1 (after hardening); about USD 0.31–0.33 per decision for one agent, vs USD 0.31–0.45 per council run (7 agent calls); winner seat 0 in 2/3 runs and seat 2 in 1/3 with seed 5, `tie_break` none 3/3 | Recorded: WITH launched the workflow 0/2 times; quality pending the M4 trigger |
 | 5 | Specialist Reviewers | `review-mechanics` passed (all 4 graders, `results/pattern-5-mechanics-m2b.json`) | To list in ADR-0005 | **(b) Ceiling exit**: 1.0 ± 0 in both arms, USD 1.66 vs 0.85 | Recorded: 0/3 workflow launches; quality pending the M4 trigger |
 | 6 | Verbatim + Decisions | Hook tests only | To list in ADR-0006 | Not applicable: it is a handoff rule, not an output | — |
 | 7 | Super Team Loop | M3 | — | — | — |
