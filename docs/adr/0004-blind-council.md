@@ -133,7 +133,22 @@ teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindn
     - Regression tests replay this run's real record and notification (`test_council.py`, `Run3RegressionTest`): with the record, its text wins; without it, the unescaped notification is decided.
   - The shortening retry (*Decision*, step 5) was added before this diagnosis. It stays as the guard for a decision that is really over the cap; the first version cut the decision mid-text with an ellipsis.
 
-`council-quality` calibration: pending.
+**`council-mechanics`, re-run after the fix (2026-12-02, `--ablation none --runs 3`, `results/pattern-4-mechanics-2.json`):**
+- 3/3 runs passed every grader, at USD 1.12 in total.
+- The `review-mechanics` regression after the record-first change passed 4/4 graders, at USD 0.39.
+
+**The per-seat model assumption is confirmed** (*Consequences*, Agent definitions).
+- Source: the kept traces of the re-run (`e-nk8lF4`, `e-pLQfRc`, `e-EtAvXI`). For each workflow agent, the requested model is in its `agent-*.meta.json`, and the model that served every API call, and the effort, are in its transcript.
+- Result: all 21 agents (3 runs × 3 proposers, 3 voters and 1 synthesizer) ran as configured:
+  - seat 0, proposer and voter: `claude-opus-5-5`, effort `high`;
+  - seats 1 and 2: `claude-sonnet-5-5`, effort `medium`;
+  - the synthesizer: `claude-sonnet-5-5` (from its frontmatter), effort `medium`.
+- So the `model` and `effort` passed per `agent()` call override the plugin agent's defaults inside a workflow.
+
+**`council-quality`, calibration round 0** (2026-12-02, `--runs 1`, `results/pattern-4-calibrate.json`; five rules: stdlib, plain-text index, no lost update, crash-safe, no slug collision):
+- W/OUT scored 1.0 (7/7 graders) at USD 0.33.
+- The WITH arm also scored 1.0 (Δ 0) and launched the council 0 times. This is the discovery finding of ADR-0009 again.
+- The baseline is at the ceiling, so one hardening round follows (ADR-0010).
 
 ## Consequences
 - **Cost:** 7 calls in the light default (one of them opus/high). Every extra seat adds one proposal and one ballot.
