@@ -80,7 +80,11 @@ def process(root, run, pending, completed, result):
         for name, rel in trees.items():
             sha, problem = wt.commit_worktree(root, rel, base)
             entry = {"commit_sha": sha, "summary": notes.get(name)}
-            if problem:
+            control = wt.control_paths(root, rel, base, sha if problem is None else None)
+            if control:
+                entry.update(status="invalid", reason="wrote control paths inside its worktree: {}".format(
+                    ", ".join(control[:10])), control_paths=control)
+            elif problem:
                 entry.update(status="invalid", reason=problem)
             elif sha is None:
                 entry.update(status="unchanged")

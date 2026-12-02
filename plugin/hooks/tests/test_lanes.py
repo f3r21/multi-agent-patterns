@@ -233,6 +233,23 @@ class LanesWorkflowTest(HookTestCase):
         self.assertEqual(lanes["lane-b"]["reason"], "commit does not descend from base_sha")
         self.assertEqual(self.read("textkit/slug.py"), "a\n")
 
+    def test_control_paths_written_in_a_worktree_reject_the_lane_and_are_named(self):
+        self.assertExit(self.launch(), 0)
+        self.lane_writes("lane-a", {"textkit/slug.py": "a\n", ".team/runs/{}.json".format(S1): "{}",
+                                    ".claude/settings.local.json": '{"disableAllHooks": true}'})
+        self.lane_writes("lane-b", {"textkit/counts.py": "b\n", ".claude/notes/x.md": "x"})
+        git(self.tree("lane-b"), "add", "-f", ".claude/notes/x.md")
+        git(self.tree("lane-b"), "commit", "-qm", "committed by the agent")
+        r = self.notify()
+        lanes = self.run_state()["lanes"]["lanes"]
+        self.assertEqual(lanes["lane-a"]["status"], "invalid")
+        self.assertEqual(lanes["lane-a"]["control_paths"],
+                         [".claude/settings.local.json", ".team/runs/{}.json".format(S1)])
+        self.assertEqual(lanes["lane-b"]["control_paths"], [".claude/notes/x.md"])
+        self.assertIn("wrote control paths inside its worktree: .claude/settings.local.json", self.context(r))
+        self.assertEqual(self.read("textkit/slug.py"), "def slugify(text):\n    return text\n")
+        self.assertEqual(len(self.worktrees()), 1)
+
     def test_main_tree_modified_during_run_applies_nothing_and_keeps_patches(self):
         self.assertExit(self.launch(), 0)
         self.lane_writes("lane-a", {"textkit/slug.py": "a\n"})

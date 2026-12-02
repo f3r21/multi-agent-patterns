@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -32,7 +33,31 @@ def config():
 
 
 def project_root(payload=None):
-    return os.environ.get("CLAUDE_PROJECT_DIR") or (payload or {}).get("cwd") or os.getcwd()
+    """The project's main checkout. Never a linked git worktree: an agent working in one could plant a
+    .team/ of its own there, and that must never be read as run state."""
+    return main_checkout(os.environ.get("CLAUDE_PROJECT_DIR") or (payload or {}).get("cwd") or os.getcwd())
+
+
+def main_checkout(path):
+    """path itself, unless it lies inside a linked git worktree: then the main checkout's root. Cheap for
+    ordinary repos: git runs only when the nearest .git is a file (worktrees and submodules)."""
+    probe = os.path.abspath(path)
+    while True:
+        dot_git = os.path.join(probe, ".git")
+        if os.path.isdir(dot_git):
+            return path
+        if os.path.isfile(dot_git):
+            break
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return path
+        probe = parent
+    res = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+                         cwd=probe, capture_output=True, text=True)
+    lines = res.stdout.split()
+    if res.returncode != 0 or len(lines) != 2 or lines[0] == lines[1]:
+        return path  # a submodule, or not a repository after all
+    return os.path.dirname(lines[1])
 
 
 def runs_dir(root):
@@ -58,8 +83,12 @@ def block(message):
     sys.exit(2)
 
 
-def emit_context(event, text):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+def emit_context(event, text, system_message=None):
+    out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if text else {}
+    if system_message:
+        out["systemMessage"] = system_message  # shown to the user, not to the model
+    if out:
+        print(json.dumps(out))
 
 
 def run_ctl_command(sub, *args):

@@ -16,6 +16,9 @@ Two agents sharing one task reach about half the success of one agent when they 
 Use lanes only when the parts are independent **and** each part's files are disjoint from the others'.
 Otherwise, do the work yourself.
 
+## Sandbox
+The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbox stops Bash from writing it. At run start a hook checks the project settings and tells the user if the run is not protected. The recommended `.claude/settings.json`: `{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "filesystem": {"denyWrite": [".team", ".claude/settings.json", ".claude/settings.local.json"]}}}`, with no `excludedCommands`. Do not change these settings yourself during a run; the hooks block it.
+
 ## Rules enforced in this run
 - **Handoffs carry the task verbatim.** Every task you create and every lane you spawn includes
   `<original_task>` (the user's request, verbatim) and `<decisions>` (contracts, conventions, choices made).

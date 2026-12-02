@@ -9,11 +9,11 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 
 | Event (matcher) | Script | Role |
 |---|---|---|
-| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run. For `verify` / `review`, store `pending_verify` / `pending_review` = `{tool_use_id, diff_sha}`, opening an ephemeral run outside a pattern run. For `lanes`, refuse overlapping scopes, a `base_sha` other than `HEAD` or a dirty tree, then create one worktree per lane (`.claude/worktrees/map-<base12>-<lane>`) and record `owners` and `pending_lanes` |
+| `UserPromptExpansion`, `PreToolUse` (`Skill\|Workflow`) | `on_run_entry.py` | Start the run, after checking that the sandbox protects it (`lib/sandbox_check.py`: warn by default, refuse with `"sandbox_check": "strict"` in `config.json`; the result is kept in the run state). For `verify` / `review`, store `pending_verify` / `pending_review` = `{tool_use_id, diff_sha}`, opening an ephemeral run outside a pattern run. For `lanes`, refuse overlapping scopes, a `base_sha` other than `HEAD` or a dirty tree, then create one worktree per lane (`.claude/worktrees/map-<base12>-<lane>`) and record `owners` and `pending_lanes` |
 | `PostToolUse` (`Workflow`) | `on_workflow_launched.py` | Add `task_id` / `run_id` / `transcript_dir` to the matching `pending_*` |
 | `UserPromptSubmit` | `on_verdict.py` | Persist the `/verify` verdict or the `/review` result from its `<task-notification>`, re-applying their verdict rules (the only writer of both). A truncated `<result>` is read from the workflow record. Review findings get `path_invalid` when their `file:line` is not in the repo. For `lanes` (`lib/lanes.py`), commit each lane worktree (minus generated artifacts), re-check the main tree, check each lane against its scope, apply the accepted lanes and remove the worktrees. An ephemeral run ends when no `pending_*` is left |
 | `PreToolUse` (`Agent`), `TaskCreated` | `gate_handoff.py` | Pattern 6: `<original_task>` + `<decisions>` in every handoff. Pattern 2: a named spawn with `<lane_scope>` registers `owners[name]`; an overlapping scope is rejected |
-| `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `gate_control_files.py` | Edit/Write into `.team/` blocked for everyone; a lane teammate may Edit/Write only inside its scope; only the lead may run `run_ctl.py`. The Bash part is a **textual heuristic** (see below) |
+| `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit\|Bash`) | `gate_control_files.py` | Edit/Write into `.team/` or onto `.claude/settings{,.local}.json` blocked for everyone; a lane teammate may Edit/Write only inside its scope; only the lead may run `run_ctl.py`. The Bash part is a **textual heuristic** (see below) |
 | `TaskCompleted` | `gate_task_completed.py` | Pattern 2 backstop: with lanes in the run, every changed file (`git status`) must belong to some lane. Pattern 1: `[IMPL]` needs a PASS bound to the current diff hash and matching the latest verifier result in the workflow journal |
 | `SessionStart` | `on_session_start.py` | On fork/resume, suggest `run_ctl adopt` for a parent's live run |
 | `SessionEnd` | `on_session_end.py` | End the run and remove the worktrees of a launch that never reported (does not fire on a crash; the TTL covers that) |
@@ -23,7 +23,9 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 - `lib/journal.py`: finds the latest verifier result in the session's workflow journals.
 - `lib/ownership.py`: lane scope patterns (parse `<lane_scope>`, match, overlap).
 - `lib/worktrees.py`: plumbing for worktree workflows: the hook creates, commits and removes the worktrees (clean-tree check, commit validation, apply, saved patches). `run_ctl end` and `SessionEnd` remove the worktrees of a launch that never reported.
-- `lib/lanes.py`: validation of a `/lanes` launch and processing of its result (ADR-0002).
+- `lib/lanes.py`: validation of a `/lanes` launch and processing of its result (ADR-0002). A lane that wrote `.team/` or `.claude/` paths inside its worktree is rejected, and the paths are named.
+- `lib/sandbox_check.py`: the run-start check of the effective sandbox settings (ADR-0008, M2 sandbox spike).
+- `project_root()` never resolves to a linked git worktree, so a `.team/` planted in one is never read as run state.
 - `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`). It cannot write verdicts.
 - One script per event, because hooks matching the same event run concurrently.
 - No environment variables for configuration. Paths come from the payload or `CLAUDE_PROJECT_DIR`, and tunables come from `config.json`.
@@ -32,5 +34,12 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 string `.team`. That stops shortcuts, not an adversarial agent: a command that builds the path
 (`'.'+'team'`, `${D}am`, globs, `base64 -d`) passes, and the known bypasses are kept as tests
 that expect exit 0. The verdict does not depend on this check: the diff-hash recheck and the
-journal cross-check at `TaskCompleted` do (`lib/journal.py`). The real protection is the sandbox's `sandbox.filesystem.denyWrite`, which a plugin cannot ship. It is an M2 spike (ADR-0008).
+journal cross-check at `TaskCompleted` do (`lib/journal.py`). The real protection is the sandbox's `sandbox.filesystem.denyWrite`, which a plugin cannot ship. The M2 spike showed it blocks every Bash route for every agent type (`docs/research/m2-sandbox-spike.md`), so it is the primary defence and this check is secondary. `on_run_entry.py` checks the settings at run start. Recommended project `.claude/settings.json`:
+
+```json
+{ "sandbox": { "enabled": true, "allowUnsandboxedCommands": false,
+    "filesystem": { "denyWrite": [".team", ".claude/settings.json", ".claude/settings.local.json"] } } }
+```
+
+Only the forms the spike tested count as coverage: `".team"` or `".team/**"`, and the two exact settings paths, in the project or local settings. `"./.team"`, absolute paths and other globs are reported as not covering. No `excludedCommands`: any entry reopens every path.
 

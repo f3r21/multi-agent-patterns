@@ -48,11 +48,19 @@ class HookTestCase(unittest.TestCase):
         data.update(overrides)
         return data
 
-    def run_hook(self, script, payload):
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.root)
+    def run_hook(self, script, payload, env=None, hooks=HOOKS):
+        """Run a hook script. `env` overrides variables (None removes one). User settings come from an
+        empty CLAUDE_CONFIG_DIR so the sandbox check never reads the real ~/.claude/settings.json."""
+        full = dict(os.environ, CLAUDE_PROJECT_DIR=self.root,
+                    CLAUDE_CONFIG_DIR=os.path.join(os.path.dirname(self.root), "claude-config"))
+        for key, value in (env or {}).items():
+            if value is None:
+                full.pop(key, None)
+            else:
+                full[key] = value
         raw = payload if isinstance(payload, str) else json.dumps(payload)
-        return subprocess.run([sys.executable, os.path.join(HOOKS, script)], input=raw,
-                              capture_output=True, text=True, env=env)
+        return subprocess.run([sys.executable, os.path.join(hooks, script)], input=raw,
+                              capture_output=True, text=True, env=full)
 
     def assertExit(self, result, code):
         self.assertEqual(result.returncode, code, "stdout={!r} stderr={!r}".format(result.stdout, result.stderr))

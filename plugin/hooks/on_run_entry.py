@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
 from lib import lanes  # noqa: E402
+from lib import sandbox_check  # noqa: E402
 from lib import worktrees as wt  # noqa: E402
 
 
@@ -46,6 +47,16 @@ root, sid = rs.project_root(payload), payload.get("session_id")
 run = rs.guarded_run(payload)
 notes = []
 owners = None
+sandbox, warning = None, None
+if run is None:
+    # Is the sandbox protecting this run's control files? (ADR-0008, M2 sandbox spike.) The warning
+    # goes to the user (systemMessage), not to the model, so it never steers the agent.
+    mode = rs.config().get("sandbox_check", "warn")
+    sandbox = dict(sandbox_check.evaluate(root), mode=mode)
+    if not sandbox["ok"]:
+        if mode == "strict":
+            rs.block(sandbox_check.message(sandbox, mode))
+        warning = sandbox_check.message(sandbox, mode)
 if short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
     args = workflow_args(payload.get("tool_input") or {})
     owners, problem = lanes.launch_problem(root, args)
@@ -59,6 +70,7 @@ if short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
 try:
     if run is None:
         started = rs.start(root, sid, short, payload.get("cwd"))
+        rs.update(root, sid, lambda r: r.update(sandbox=sandbox))
         if short not in rs.EPHEMERAL:
             notes.append(
                 "Pattern run '{}' started (run_id {}). Hook gates are active for this session. "
@@ -79,5 +91,5 @@ except rs.StateError as e:
     if owners is not None:
         wt.remove(root, list(trees.values()))
     rs.block(str(e))
-if notes:
-    rs.emit_context(event, " ".join(notes))
+if notes or warning:
+    rs.emit_context(event, " ".join(notes), system_message=warning)
