@@ -115,27 +115,25 @@ class LanesWorkflowTest(HookTestCase):
         args.update(overrides)
         return args
 
-    def launch(self, args=None):
-        p = self.payload("pretooluse_workflow_review")
+    def launch(self, args=None, sid=S1):
+        p = self.payload("pretooluse_workflow_review", session_id=sid)
         p["tool_input"] = {"name": LANES, "args": self.lanes_args() if args is None else args}
         return self.run_hook("on_run_entry.py", p)
 
-    def lane_commit(self, name, files):
-        """A worktree under .claude/worktrees/ with one commit on top of base, like a lane agent makes."""
-        path = os.path.join(self.root, ".claude", "worktrees", name)
-        git(self.root, "worktree", "add", "-q", "-b", "worktree-" + name, path, self.base)
+    def tree(self, name):
+        return os.path.join(self.root, ".claude", "worktrees", "map-{}-{}".format(self.base[:12], name))
+
+    def lane_writes(self, name, files):
+        """What a lane agent does: edit files inside the worktree the hook created for it."""
         for rel, text in files.items():
-            full = os.path.join(path, rel)
+            full = os.path.join(self.tree(name), rel)
             os.makedirs(os.path.dirname(full), exist_ok=True)
             with open(full, "w") as f:
                 f.write(text)
-        git(path, "add", "-A", "-f")
-        git(path, "commit", "-qm", name)
-        return git(path, "rev-parse", "HEAD")
 
-    def notify(self, lanes, status="completed"):
+    def notify(self, status="completed", result=None):
         p = self.payload("userpromptsubmit_review_notification")
-        result = json.dumps({"lanes": lanes})
+        result = json.dumps(result if result is not None else {"lanes": [{"name": "lane-a", "summary": "did slugify"}]})
         p["prompt"] = p["prompt"].replace(
             '{"verdict":"APPROVE","findings":[],"refuted":[],"unverified":0,"capped":0,"capped_blocking":0}', result)
         p["prompt"] = p["prompt"].replace("<status>completed</status>", "<status>{}</status>".format(status))
@@ -148,24 +146,32 @@ class LanesWorkflowTest(HookTestCase):
         with open(os.path.join(self.root, rel)) as f:
             return f.read()
 
-    def test_valid_launch_opens_a_run_with_owners_and_pending(self):
+    def context(self, r):
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_valid_launch_creates_worktrees_at_base_and_records_them(self):
         self.assertExit(self.launch(), 0)
         run = self.run_state()
         self.assertEqual((run["pattern"], run["status"]), ("lanes", "active"))
         self.assertEqual(run["owners"], {"lane-a": ["textkit/slug.py"], "lane-b": ["textkit/counts.py"]})
-        self.assertEqual((run["pending_lanes"]["base_sha"], run["pending_lanes"]["lanes"]), (self.base, ["lane-a", "lane-b"]))
+        trees = run["pending_lanes"]["worktrees"]
+        self.assertEqual(sorted(trees), ["lane-a", "lane-b"])
+        for name, rel in trees.items():
+            self.assertEqual(os.path.join(self.root, rel), self.tree(name))
+            self.assertEqual(git(self.tree(name), "rev-parse", "HEAD"), self.base)
+        self.assertEqual(len(self.worktrees()), 3)
 
     def test_launch_refused_on_overlap_bad_base_dirty_tree_or_bad_names(self):
-        overlapping = self.lanes_args(lanes=[{"name": "a", "scope": ["textkit/"], "task": "x"},
-                                             {"name": "b", "scope": ["textkit/counts.py"], "task": "y"}])
         cases = {
-            "overlap": overlapping,
+            "overlap": self.lanes_args(lanes=[{"name": "a", "scope": ["textkit/"], "task": "x"},
+                                              {"name": "b", "scope": ["textkit/counts.py"], "task": "y"}]),
             "glob overlap": self.lanes_args(lanes=[{"name": "a", "scope": ["textkit/*.py"], "task": "x"},
-                                                  {"name": "b", "scope": ["textkit/s*"], "task": "y"}]),
+                                                   {"name": "b", "scope": ["textkit/s*"], "task": "y"}]),
             "base": self.lanes_args(base_sha="0" * 40),
             "short base": self.lanes_args(base_sha=self.base[:12]),
             "duplicate name": self.lanes_args(lanes=[{"name": "a", "scope": ["x.py"], "task": "x"},
                                                      {"name": "a", "scope": ["y.py"], "task": "y"}]),
+            "path-like name": self.lanes_args(lanes=[{"name": "../a", "scope": ["x.py"], "task": "x"}]),
             "no lanes": self.lanes_args(lanes=[]),
         }
         for label, args in cases.items():
@@ -176,51 +182,64 @@ class LanesWorkflowTest(HookTestCase):
         self.assertExit(r, 2)
         self.assertIn("Commit or stash first", r.stderr)
         self.assertIsNone(self.run_state())
+        self.assertEqual(len(self.worktrees()), 1)
 
     def test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed(self):
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "def slugify(text):\n    return text.lower()\n"})
-        b = self.lane_commit("lane-b", {"textkit/counts.py": "def word_freq(text):\n    return {'a': 1}\n",
-                                        "textkit/slug.py": "lane b was here\n"})
-        r = self.notify([{"name": "lane-a", "commit_sha": a}, {"name": "lane-b", "commit_sha": b}])
+        self.lane_writes("lane-a", {"textkit/slug.py": "def slugify(text):\n    return text.lower()\n"})
+        self.lane_writes("lane-b", {"textkit/counts.py": "def word_freq(text):\n    return {'a': 1}\n",
+                                    "textkit/slug.py": "lane b was here\n"})
+        r = self.notify()
         self.assertExit(r, 0)
         self.assertIn("text.lower()", self.read("textkit/slug.py"))
         self.assertEqual(self.read("textkit/counts.py"), "def word_freq(text):\n    return {}\n")
         run = self.run_state()
-        self.assertEqual((run["lanes"]["lanes"]["lane-a"]["status"], run["lanes"]["lanes"]["lane-b"]["status"]),
-                         ("applied", "rejected"))
-        self.assertEqual(run["lanes"]["lanes"]["lane-b"]["outside"], ["textkit/slug.py"])
+        lanes = run["lanes"]["lanes"]
+        self.assertEqual((lanes["lane-a"]["status"], lanes["lane-b"]["status"]), ("applied", "rejected"))
+        self.assertEqual((lanes["lane-b"]["outside"], lanes["lane-a"]["summary"]), (["textkit/slug.py"], "did slugify"))
         self.assertEqual((run["status"], run["pending_lanes"]), ("ended", None))
         self.assertEqual(len(self.worktrees()), 1)
-        self.assertNotIn("worktree-lane-a", git(self.root, "branch", "--list"))
-        self.assertIn("multi-agent-patterns:verify", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertFalse(os.path.exists(self.tree("lane-a")))
+        self.assertIn("multi-agent-patterns:verify", self.context(r))
 
-    def test_bad_shas_are_rejected(self):
+    def test_generated_artifacts_do_not_reject_a_lane_and_are_not_applied(self):
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "a\n"})
-        branch = git(self.root, "rev-parse", "--abbrev-ref", "HEAD")
-        git(self.root, "checkout", "-q", "--orphan", "unrelated")
-        git(self.root, "commit", "-qm", "unrelated", "--allow-empty")
-        unrelated = git(self.root, "rev-parse", "HEAD")
-        git(self.root, "checkout", "-q", "-f", branch)
-        self.assertExit(self.notify([{"name": "lane-a", "commit_sha": a}, {"name": "lane-b", "commit_sha": a}]), 0)
-        lanes = self.run_state()["lanes"]["lanes"]
-        self.assertEqual((lanes["lane-a"]["status"], lanes["lane-b"]["reason"]), ("applied", "commit reported by another lane"))
-        self.assertExit(self.launch(), 2)  # the applied lane made the tree dirty
-        git(self.root, "checkout", "-q", "--", ".")
+        self.lane_writes("lane-a", {"textkit/slug.py": "def slugify(text):\n    return text.lower()\n",
+                                    "textkit/__pycache__/slug.cpython-312.pyc": "bytecode",
+                                    "tests/__pycache__/test_slug.cpython-312.pyc": "bytecode",
+                                    ".pytest_cache/v/cache/lastfailed": "{}"})
+        self.assertExit(self.notify(), 0)
+        entry = self.run_state()["lanes"]["lanes"]["lane-a"]
+        self.assertEqual((entry["status"], entry["files"]), ("applied", ["textkit/slug.py"]))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "tests", "__pycache__")))
+
+    def test_lane_that_changed_nothing_is_unchanged(self):
         self.assertExit(self.launch(), 0)
-        self.assertExit(self.notify([{"name": "lane-a", "commit_sha": unrelated}, {"name": "lane-b", "commit_sha": "f" * 40}]), 0)
+        self.assertExit(self.notify(), 0)
         lanes = self.run_state()["lanes"]["lanes"]
-        self.assertEqual((lanes["lane-a"]["reason"], lanes["lane-b"]["reason"]),
-                         ("commit does not descend from base_sha", "commit not found in the repository"))
+        self.assertEqual({e["status"] for e in lanes.values()}, {"unchanged"})
+
+    def test_agent_commits_are_fine_but_history_rewrites_are_rejected(self):
+        self.assertExit(self.launch(), 0)
+        self.lane_writes("lane-a", {"textkit/slug.py": "a\n"})
+        git(self.tree("lane-a"), "add", "-A")
+        git(self.tree("lane-a"), "commit", "-qm", "the agent committed anyway")
+        git(self.tree("lane-b"), "checkout", "-q", "--orphan", "elsewhere")
+        git(self.tree("lane-b"), "rm", "-rqf", ".")
+        self.lane_writes("lane-b", {"textkit/counts.py": "b\n"})
+        self.assertExit(self.notify(), 0)
+        lanes = self.run_state()["lanes"]["lanes"]
+        self.assertEqual((lanes["lane-a"]["status"], lanes["lane-b"]["status"]), ("applied", "invalid"))
+        self.assertEqual(lanes["lane-b"]["reason"], "commit does not descend from base_sha")
+        self.assertEqual(self.read("textkit/slug.py"), "a\n")
 
     def test_main_tree_modified_during_run_applies_nothing_and_keeps_patches(self):
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "a\n"})
+        self.lane_writes("lane-a", {"textkit/slug.py": "a\n"})
         self.write("textkit/counts.py", "written into the main tree through an absolute path\n")
-        r = self.notify([{"name": "lane-a", "commit_sha": a}, {"name": "lane-b", "commit_sha": None}])
+        r = self.notify()
         self.assertExit(r, 0)
-        self.assertIn("main tree modified during run", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("main tree modified during run", self.context(r))
         self.assertEqual(self.read("textkit/slug.py"), "def slugify(text):\n    return text\n")
         run = self.run_state()
         self.assertEqual(run["lanes"]["status"], "main_tree_modified")
@@ -229,9 +248,9 @@ class LanesWorkflowTest(HookTestCase):
 
     def test_head_moved_during_run_applies_nothing(self):
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "a\n"})
+        self.lane_writes("lane-a", {"textkit/slug.py": "a\n"})
         git(self.root, "commit", "-qm", "moved", "--allow-empty")
-        self.assertExit(self.notify([{"name": "lane-a", "commit_sha": a}]), 0)
+        self.assertExit(self.notify(), 0)
         self.assertEqual(self.run_state()["lanes"]["status"], "main_tree_modified")
         self.assertEqual(self.read("textkit/slug.py"), "def slugify(text):\n    return text\n")
 
@@ -239,8 +258,9 @@ class LanesWorkflowTest(HookTestCase):
         self.assertExit(self.launch(), 0)
         self.write("textkit/out.log", "ignored file already in the main tree\n")
         rs.update(self.root, S1, lambda r: r["owners"]["lane-a"].append("textkit/out.log"))
-        a = self.lane_commit("lane-a", {"textkit/out.log": "lane output\n"})
-        self.assertExit(self.notify([{"name": "lane-a", "commit_sha": a}]), 0)
+        self.lane_writes("lane-a", {"textkit/out.log": "lane output\n"})
+        git(self.tree("lane-a"), "add", "-f", "textkit/out.log")
+        self.assertExit(self.notify(), 0)
         entry = self.run_state()["lanes"]["lanes"]["lane-a"]
         self.assertEqual(entry["status"], "conflict")
         self.assertTrue(os.path.exists(os.path.join(self.root, entry["patch"])))
@@ -248,28 +268,48 @@ class LanesWorkflowTest(HookTestCase):
 
     def test_failed_workflow_applies_nothing_and_still_cleans_up(self):
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "a\n"})
-        r = self.notify([{"name": "lane-a", "commit_sha": a}], status="failed")
-        self.assertIn("did not complete", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.lane_writes("lane-a", {"textkit/slug.py": "a\n"})
+        r = self.notify(status="failed")
+        self.assertIn("did not complete", self.context(r))
         self.assertEqual(self.read("textkit/slug.py"), "def slugify(text):\n    return text\n")
         self.assertEqual(len(self.worktrees()), 1)
 
-    def test_preexisting_worktrees_are_left_alone(self):
+    def test_other_worktrees_are_left_alone(self):
         keep = os.path.join(self.root, ".claude", "worktrees", "user-own")
         git(self.root, "worktree", "add", "-q", "--detach", keep, self.base)
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "a\n"})
-        self.assertExit(self.notify([{"name": "lane-a", "commit_sha": a}]), 0)
+        self.assertExit(self.notify(), 0)
         self.assertEqual(len(self.worktrees()), 2)
         self.assertTrue(os.path.isdir(keep))
+
+    def test_existing_lane_path_blocks_the_launch(self):
+        os.makedirs(self.tree("lane-b"))
+        r = self.launch()
+        self.assertExit(r, 2)
+        self.assertIn("already exists", r.stderr)
+        self.assertFalse(os.path.exists(self.tree("lane-a")))  # all or nothing
+
+    def test_unreported_launch_is_cleaned_by_the_next_launch_run_ctl_end_and_session_end(self):
+        self.start_run(pattern="parallel-lanes")
+        self.assertExit(self.launch(), 0)
+        self.assertExit(self.launch(), 0)  # relaunch in the same run: the stale worktrees are replaced
+        self.assertEqual(len(self.worktrees()), 3)
+        out = subprocess.run(["python3", rs.RUN_CTL, "--root", self.root, "end", "--session", S1],
+                             capture_output=True, text=True)
+        self.assertIn("Removed 2 worktree(s)", out.stdout)
+        self.assertEqual(len(self.worktrees()), 1)
+        self.assertExit(self.launch(), 0)  # a new ephemeral run
+        p = self.payload("pretooluse_edit_no_run_session", session_id=S1, hook_event_name="SessionEnd", reason="other")
+        self.assertExit(self.run_hook("on_session_end.py", p), 0)
+        self.assertEqual(len(self.worktrees()), 1)
 
     def test_applied_lanes_make_an_earlier_pass_stale(self):
         self.start_run(pattern="parallel-lanes")
         rs.update(self.root, S1, lambda r: r.update(verdict={"verdict": "PASS", "diff_sha": diff_hash(self.root),
                                                              "findings": [], "wf_run_id": "wf_x"}))
         self.assertExit(self.launch(), 0)
-        a = self.lane_commit("lane-a", {"textkit/slug.py": "def slugify(text):\n    return text.lower()\n"})
-        self.assertExit(self.notify([{"name": "lane-a", "commit_sha": a}]), 0)
+        self.lane_writes("lane-a", {"textkit/slug.py": "def slugify(text):\n    return text.lower()\n"})
+        self.assertExit(self.notify(), 0)
         self.assertEqual(self.run_state()["status"], "active")  # the pattern run outlives the workflow
         r = self.run_hook("gate_task_completed.py", self.payload("taskcompleted_impl"))
         self.assertExit(r, 2)

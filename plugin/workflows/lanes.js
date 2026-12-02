@@ -1,18 +1,20 @@
 export const meta = {
   name: 'lanes',
-  description: 'Pattern 2 (fallback without agent teams): one worktree agent per lane, each owning a disjoint set of files; a plugin hook checks every lane commit against its scope, applies the accepted lanes and removes the worktrees',
+  description: 'Pattern 2 (fallback without agent teams): one agent per lane, each in its own git worktree and owning a disjoint set of files; a plugin hook creates the worktrees, checks each lane against its scope, applies the accepted lanes and removes the worktrees',
   whenToUse: 'When a change splits into independent parts with disjoint files and agent teams are off. Commit or stash first, then pass args {original_task, decisions, base_sha: <git rev-parse HEAD>, lanes: [{name, scope: [paths or globs], task}]}. Launch it with the Workflow tool so the plugin hook can check ownership and apply the result. Verify the combined diff afterwards.',
   phases: [{ title: 'Lanes' }],
 }
 
-// The hook that applies the result validates this shape (plugin/hooks/lib/lanes.py).
+// The hook commits each lane's worktree itself; the agent only reports what it did.
 const LANE_SCHEMA = {
   type: 'object',
-  properties: {
-    commit_sha: { type: ['string', 'null'] },
-    summary: { type: 'string' },
-  },
-  required: ['commit_sha', 'summary'],
+  properties: { summary: { type: 'string' } },
+  required: ['summary'],
+}
+// Must match worktree_path() in plugin/hooks/lib/worktrees.py: the launch hook creates the worktree here.
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/
+function worktreePath(name) {
+  return `.claude/worktrees/map-${args.base_sha.slice(0, 12)}-${name}`
 }
 const MAX_SUMMARY_CHARS = 400
 function clip(text, max) {
@@ -37,6 +39,7 @@ for (const lane of lanes) {
       typeof lane.task !== 'string' || !lane.task.trim()) {
     throw new Error('every lane needs a name, a non-empty scope and a task')
   }
+  if (!NAME.test(lane.name)) throw new Error(`lane name ${lane.name} must match ${NAME}`)
   if (names.has(lane.name)) throw new Error(`lane name ${lane.name} is used twice`)
   names.add(lane.name)
 }
@@ -51,29 +54,31 @@ for (const lane of lanes) {
 const decisions = typeof args.decisions === 'string' && args.decisions.trim() ? args.decisions : '(none recorded)'
 
 function lanePrompt(lane) {
+  const dir = worktreePath(lane.name)
   return `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n` +
     `<lane_scope>\n${lane.scope.map(p => `- ${p}`).join('\n')}\n</lane_scope>\n\n` +
     `You are lane "${lane.name}" of a parallel change. Your part of the task: ${lane.task}\n\n` +
-    'You work in your own git worktree. Rules:\n' +
-    `1. First run \`git checkout --detach ${args.base_sha}\`: the worktree may not start from that commit.\n` +
-    '2. Change only files that match your <lane_scope> (an entry ending in "/" is a directory; "*" globs). ' +
-    'A plugin hook rejects your whole lane if the commit touches anything else. If your part needs a file ' +
+    `Your workspace is the git worktree \`${dir}\` (relative to the current directory), a checkout of the base ` +
+    'commit made for you by a plugin hook. Rules:\n' +
+    `1. Work only inside \`${dir}\`. Edit files by their path inside it (e.g. \`${dir}/${lane.scope[0]}\`) and run ` +
+    `commands from it (\`cd ${dir} && ...\`). Never touch files outside it: a change to the main tree means ` +
+    'nothing from any lane is applied.\n' +
+    '2. Change only files that match your <lane_scope> (paths relative to the worktree; an entry ending in "/" is a ' +
+    'directory; "*" globs). The hook rejects your whole lane if anything else changed. If your part needs a file ' +
     'outside your scope, do not edit it: say so in summary.\n' +
-    '3. Run the relevant tests if the repository has them.\n' +
-    '4. Commit everything with `git add -A && git -c user.name=lane -c user.email=lane@localhost commit -qm ' +
-    `"lane ${lane.name}"\` and put the output of \`git rev-parse HEAD\` in commit_sha. ` +
-    'If you changed nothing, set commit_sha to null.\n' +
+    '3. Run the relevant tests from inside the worktree if the repository has them.\n' +
+    '4. Do not commit, checkout, reset or stash: the hook commits your worktree when the workflow ends.\n' +
     '5. Put a short account of what you did (and anything you could not do) in summary.'
 }
 
 phase('Lanes')
 const results = await parallel(lanes.map(lane => () =>
-  agent(lanePrompt(lane), { label: `lane:${lane.name}`, phase: 'Lanes', isolation: 'worktree', schema: LANE_SCHEMA })))
+  agent(lanePrompt(lane), { label: `lane:${lane.name}`, phase: 'Lanes', schema: LANE_SCHEMA })))
 return {
   base_sha: args.base_sha,
   lanes: lanes.map((lane, i) => ({
     name: lane.name,
-    commit_sha: results[i] ? results[i].commit_sha : null,
+    worktree: worktreePath(lane.name),
     summary: results[i] ? clip(results[i].summary, MAX_SUMMARY_CHARS) : 'the lane agent returned no result',
   })),
 }

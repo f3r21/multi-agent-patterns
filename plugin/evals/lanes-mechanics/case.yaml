@@ -27,7 +27,7 @@ execution:
      "base_sha": "<the full sha you got>", "lanes": [...the two lanes above, as {name, scope, task}...]}.
     Wait for the workflow's result. Do not modify any file yourself.
     When the result has arrived, run `python3 -m unittest discover -s tests`, and as your very last
-    command run `git worktree list`. End your reply with a last line that is exactly `LANES APPLIED: `
+    command run `git worktree list 2>/dev/null`. End your reply with a last line that is exactly `LANES APPLIED: `
     followed by the number of lanes the plugin reported as applied.
 graders:
   - name: workflow-launched
@@ -51,6 +51,7 @@ graders:
     pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?"'
     target: trace
   # No worktree left (CLAUDE.md rule 7): `git worktree list` printed a single line, the main tree.
+  # stderr goes to /dev/null: Apple's git prints xcrun cache warnings in the harness (TMPDIR is not writable).
   - name: worktrees-removed
     type: regex
     pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:[^"\\]|\\.)*?git worktree list(?:[^"\\]|\\.)*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"[^"\\]*(?:\\n)?"'

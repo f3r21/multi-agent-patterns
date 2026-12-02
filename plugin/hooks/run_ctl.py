@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
+from lib import worktrees as wt  # noqa: E402
 
 
 def main(argv=None):
@@ -27,8 +28,10 @@ def main(argv=None):
     root = args.root or rs.project_root()
     try:
         if args.cmd == "end":
-            rs.end(root, args.session)
-            print("Run ended for session {}.".format(args.session))
+            run = rs.end(root, args.session)
+            removed = wt.remove(root, wt.pending_worktrees(run, rs.WORKTREE_WORKFLOWS))
+            print("Run ended for session {}.{}".format(
+                args.session, " Removed {} worktree(s) of a launch that never reported.".format(len(removed)) if removed else ""))
         elif args.cmd == "adopt":
             run = rs.adopt(root, args.session, args.parent)
             print("Session {} adopted run {} from {}.".format(args.session, run["run_id"], args.parent))

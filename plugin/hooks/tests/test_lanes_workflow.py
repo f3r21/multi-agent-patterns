@@ -56,17 +56,24 @@ class LanesWorkflowTest(unittest.TestCase):
         args.update(overrides)
         return args
 
-    def test_one_worktree_agent_per_lane_with_verbatim_task_and_scope(self):
-        out = run_workflow("lanes.js", self.args(), {"lane:lane-a": {"commit_sha": "b" * 40, "summary": "done"}})
+    def test_one_agent_per_lane_in_the_hook_worktree_with_verbatim_task_and_scope(self):
+        out = run_workflow("lanes.js", self.args(), {"lane:lane-a": {"summary": "done"}})
+        wt = ".claude/worktrees/map-aaaaaaaaaaaa-"
         self.assertEqual(out["result"]["lanes"], [
-            {"name": "lane-a", "commit_sha": "b" * 40, "summary": "done"},
-            {"name": "lane-b", "commit_sha": None, "summary": "the lane agent returned no result"}])
-        self.assertEqual([c["isolation"] for c in out["calls"]], ["worktree", "worktree"])
+            {"name": "lane-a", "worktree": wt + "lane-a", "summary": "done"},
+            {"name": "lane-b", "worktree": wt + "lane-b", "summary": "the lane agent returned no result"}])
+        # Claude Code's isolation is not used (the eval harness disables it); the hook owns the worktrees.
+        self.assertTrue(all("isolation" not in c for c in out["calls"]))
         prompt = out["calls"][1]["prompt"]
         for text in ("<original_task>\nImplement slugify and word_freq.\n</original_task>", "- keep signatures",
                      "<lane_scope>\n- textkit/counts.py\n- tests/test_counts.py\n</lane_scope>",
-                     "git checkout --detach " + BASE):
+                     wt + "lane-b/textkit/counts.py", "Do not commit"):
             self.assertIn(text, prompt)
+
+    def test_worktree_path_matches_the_hook(self):
+        from lib.worktrees import worktree_path
+        out = run_workflow("lanes.js", self.args(), {})
+        self.assertEqual(out["result"]["lanes"][0]["worktree"], worktree_path(BASE, "lane-a"))
 
     def test_refusals(self):
         cases = {
@@ -76,6 +83,7 @@ class LanesWorkflowTest(unittest.TestCase):
             "used twice": self.args(lanes=[{"name": "a", "scope": ["x"], "task": "t"}, {"name": "a", "scope": ["y"], "task": "t"}]),
             "both claim": self.args(lanes=[{"name": "a", "scope": ["x"], "task": "t"}, {"name": "b", "scope": ["x"], "task": "t"}]),
             "non-empty scope": self.args(lanes=[{"name": "a", "scope": [], "task": "t"}]),
+            "must match": self.args(lanes=[{"name": "../x", "scope": ["x"], "task": "t"}]),
         }
         for needle, args in cases.items():
             with self.subTest(needle):
@@ -84,5 +92,5 @@ class LanesWorkflowTest(unittest.TestCase):
                 self.assertEqual(out["calls"], [])
 
     def test_long_summary_is_clipped(self):
-        out = run_workflow("lanes.js", self.args(), {"lane:lane-a": {"commit_sha": None, "summary": "x" * 1000}})
+        out = run_workflow("lanes.js", self.args(), {"lane:lane-a": {"summary": "x" * 1000}})
         self.assertEqual(len(out["result"]["lanes"][0]["summary"]), 400)

@@ -43,8 +43,8 @@ Otherwise, do the work yourself.
    `{"original_task": "<verbatim>", "decisions": "<decisions>", "base_sha": "<git rev-parse HEAD>",
    "lanes": [{"name": "lane-a", "scope": ["textkit/slug.py"], "task": "<this lane's part>"}, …]}`.
    Do not edit anything until its result arrives: a change to the main tree during the run means nothing is applied.
-3. Each lane works in its own worktree and commits. A hook checks every lane's commit against its scope,
-   applies the lanes that stayed inside it, rejects the others whole, removes all the worktrees and tells you
-   the outcome per lane.
+3. A hook gives each lane its own git worktree at the base commit. When the workflow ends, the hook commits
+   each worktree, checks it against the lane's scope, applies the lanes that stayed inside it, rejects the
+   others whole, removes the worktrees and tells you the outcome per lane.
 4. Verify the applied diff (above). Redo any rejected lane yourself or with a corrected scope.
 5. End the run with the `run_ctl … end` command.

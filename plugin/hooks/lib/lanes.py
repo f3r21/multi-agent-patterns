@@ -1,10 +1,11 @@
 """Pattern 2 fallback: the lanes workflow (ADR-0002, Decision 2).
 
 launch_problem() runs at PreToolUse(Workflow): unique lane names, valid and pairwise disjoint
-scopes, base_sha == HEAD and a clean main tree. process() runs at the workflow's notification:
-it re-checks the main tree, checks each lane's commit against that lane's scope, applies the
-accepted lanes and removes every worktree the run created. Nothing here trusts agent text except
-the commit sha, which is checked against git before use."""
+scopes, base_sha == HEAD and a clean main tree. The launch hook then creates one worktree per lane.
+process() runs at the workflow's notification: it re-checks the main tree, commits each lane's
+worktree, checks the commit against that lane's scope, applies the accepted lanes and removes the
+worktrees. No agent text decides what is applied: the lane's worktree is known because the hook
+created it, and its changes come from git."""
 import re
 
 from lib import ownership
@@ -49,42 +50,44 @@ def launch_problem(root, args):
     return owners, problem or wt.launch_problem(root, args)
 
 
-def valid_result(result, lane_names):
-    if not isinstance(result, dict) or not isinstance(result.get("lanes"), list):
-        return False
-    seen = set()
-    for lane in result["lanes"]:
-        if not (isinstance(lane, dict) and lane.get("name") in lane_names and lane["name"] not in seen
-                and (lane.get("commit_sha") is None or isinstance(lane.get("commit_sha"), str))):
-            return False
-        seen.add(lane["name"])
-    return True
+def summaries(result, lane_names):
+    """Each lane's summary from the workflow result (informational only), keyed by lane name."""
+    out = {}
+    lanes = result.get("lanes") if isinstance(result, dict) else None
+    for lane in lanes if isinstance(lanes, list) else []:
+        if isinstance(lane, dict) and lane.get("name") in lane_names and isinstance(lane.get("summary"), str):
+            out[lane["name"]] = lane["summary"]
+    return out
 
 
-def process(root, run, pending, result):
-    """(record, message). Always removes the run's worktrees, whatever the outcome."""
+def describe(name, entry):
+    if entry["status"] == "applied":
+        return "{}: applied".format(name)
+    detail = entry.get("reason") or ", ".join(entry.get("outside") or [])
+    return "{}: {}{}".format(name, entry["status"], " ({})".format(detail) if detail else "")
+
+
+def process(root, run, pending, completed, result):
+    """(record, message). Always removes the launch's worktrees, whatever the outcome."""
     base, owners = pending["base_sha"], run.get("owners") or {}
-    lane_names = pending.get("lanes") or []
+    trees = pending.get("worktrees") or {}
+    notes = summaries(result, list(trees))
     record = {"base_sha": base, "lanes": {}, "applied": 0, "status": "done"}
-    if not valid_result(result, lane_names):
-        record["status"] = "invalid_result"
-        message = "Lanes result does not match the lanes schema. Nothing applied."
+    if not completed:
+        record["status"] = "not_completed"
+        message = None
     else:
-        reported = {lane["name"]: lane.get("commit_sha") for lane in result["lanes"]}
-        seen_shas = set()
-        for name in lane_names:
-            sha = reported.get(name)
-            entry = {"commit_sha": sha}
-            problem = "no commit reported" if sha is None else wt.commit_problem(root, base, sha)
-            if problem is None and sha in seen_shas:
-                problem = "commit reported by another lane"
+        for name, rel in trees.items():
+            sha, problem = wt.commit_worktree(root, rel, base)
+            entry = {"commit_sha": sha, "summary": notes.get(name)}
             if problem:
                 entry.update(status="invalid", reason=problem)
+            elif sha is None:
+                entry.update(status="unchanged")
             else:
-                seen_shas.add(sha)
                 files = wt.changed_paths(root, base, sha)
                 outside = [f for f in files if not ownership.owns(owners.get(name, []), f)]
-                entry.update(files=files, status="rejected" if outside else "accepted", outside=outside)
+                entry.update(files=files, outside=outside, status="rejected" if outside else "accepted")
             record["lanes"][name] = entry
         problem = wt.tree_problem(root, base)
         if problem:
@@ -105,11 +108,9 @@ def process(root, run, pending, result):
                 else:
                     entry["status"] = "applied"
                     record["applied"] += 1
-            message = "Lanes: {} of {} applied. {}".format(record["applied"], len(lane_names), "; ".join(
-                "{}: {}{}".format(n, e["status"], " ({})".format(e.get("reason") or ", ".join(e.get("outside") or []))
-                                  if e["status"] not in ("applied",) else "")
-                for n, e in record["lanes"].items()))
+            message = "Lanes: {} of {} applied. {}.".format(
+                record["applied"], len(trees), "; ".join(describe(n, e) for n, e in record["lanes"].items()))
             if record["applied"]:
                 message += " " + VERIFY_NOTE
-    record["removed_worktrees"] = wt.cleanup(root, set(pending.get("worktrees_before") or []))
+    record["removed_worktrees"] = wt.remove(root, list(trees.values()))
     return record, message

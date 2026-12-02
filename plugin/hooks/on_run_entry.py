@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start a pattern run (ADR-0008 §2) and capture the diff hash before /verify or /review runs
-(ADR-0001, ADR-0005). Before /lanes runs, validate its lanes and base and record the owners and
-the worktrees that already exist (ADR-0002).
+(ADR-0001, ADR-0005). Before /lanes runs, validate its lanes and base, create one worktree per
+lane at the path the workflow computes, and record the owners and the worktrees (ADR-0002).
 
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
@@ -51,6 +51,11 @@ if short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
     owners, problem = lanes.launch_problem(root, args)
     if problem:
         rs.block("{} not launched: {}".format(short, problem))
+    # A previous launch in this run that never reported leaves its worktrees behind: remove them.
+    wt.remove(root, wt.pending_worktrees(run, rs.WORKTREE_WORKFLOWS))
+    trees, problem = wt.create(root, args["base_sha"], list(owners))
+    if problem:
+        rs.block("{} not launched: {}".format(short, problem))
 try:
     if run is None:
         started = rs.start(root, sid, short, payload.get("cwd"))
@@ -63,8 +68,7 @@ try:
         # A real pattern takes over an ephemeral verify/review run.
         rs.update(root, sid, lambda r: r.update(pattern=short))
     if owners is not None:
-        pending = {"tool_use_id": payload.get("tool_use_id"), "base_sha": args["base_sha"],
-                   "worktrees_before": sorted(wt.snapshot(root)), "lanes": list(owners)}
+        pending = {"tool_use_id": payload.get("tool_use_id"), "base_sha": args["base_sha"], "worktrees": trees}
         rs.update(root, sid, lambda r: r.update({"pending_" + short: pending,
                                                  "owners": dict(r.get("owners") or {}, **owners)}))
     elif short in rs.EPHEMERAL and event == "PreToolUse":
@@ -72,6 +76,8 @@ try:
         rs.update(root, sid, lambda r: r.update({"pending_" + short: {
             "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}}))
 except rs.StateError as e:
+    if owners is not None:
+        wt.remove(root, list(trees.values()))
     rs.block(str(e))
 if notes:
     rs.emit_context(event, " ".join(notes))

@@ -200,7 +200,7 @@ def finish(r, store):
 
 if kind in rs.WORKTREE_WORKFLOWS:
     # The lanes hook validates, applies and always removes the run's worktrees (ADR-0002).
-    wt_record, message = lanes.process(root, run, pending, result if status == "completed" else None)
+    wt_record, message = lanes.process(root, run, pending, status == "completed", result)
     if status != "completed":
         message = "Lanes did not complete (status: {}). Nothing applied; worktrees removed.".format(status)
     try:

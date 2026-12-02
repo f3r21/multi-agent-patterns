@@ -1,16 +1,24 @@
-"""Worktree plumbing shared by the lanes and Best of N workflows (ADR-0002, ADR-0003).
+"""Worktree plumbing shared by the worktree workflows (lanes, ADR-0002; Best of N, ADR-0003).
 
-"Candidate = commit": each worktree agent checks out base_sha, commits its work and returns the
-commit sha. The hooks validate the sha, compute its diff from git objects (never from agent text),
-apply it to the main tree and remove every worktree the run created under .claude/worktrees/."""
+The hook, not the agents, owns every git write:
+- At launch (PreToolUse(Workflow)) it creates one worktree per lane, detached at base_sha, at a path
+  the workflow can compute from its args: .claude/worktrees/map-<base_sha[:12]>-<name>.
+- Agents only edit files inside their worktree.
+- At the notification the hook commits each worktree (minus generated artifacts), checks and applies
+  the commits, and removes exactly the worktrees it created.
+Claude Code's own `isolation: worktree` is not used: the plugin eval harness disables it."""
 import os
 import re
+import shutil
 import subprocess
 
-from lib.diff_hash import changed_files
+from lib.diff_hash import _excluded, _pathspec, _patterns, changed_files
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 WORKTREES = os.path.join(".claude", "worktrees")
+PREFIX = "map-"
+COMMITTER = ["-c", "user.name=multi-agent-patterns", "-c", "user.email=multi-agent-patterns@localhost",
+             "-c", "commit.gpgsign=false"]
 
 
 def git(root, *args, stdin=None):
@@ -44,17 +52,57 @@ def launch_problem(root, args):
     return None
 
 
-def snapshot(root):
-    """{worktree path: branch or None} for every worktree of the repo."""
-    out = git(root, "worktree", "list", "--porcelain").stdout.decode()
-    trees, path = {}, None
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            path = os.path.realpath(line[len("worktree "):])
-            trees[path] = None
-        elif line.startswith("branch ") and path:
-            trees[path] = line[len("branch "):]
-    return trees
+def worktree_path(base_sha, name):
+    """Repo-relative path of a lane's worktree. plugin/workflows/*.js compute the same path."""
+    return os.path.join(WORKTREES, "{}{}-{}".format(PREFIX, base_sha[:12], name))
+
+
+def remove(root, paths):
+    """Remove the given repo-relative worktrees (whatever state they are in). Returns those removed."""
+    removed = []
+    for rel in paths:
+        full = os.path.join(root, rel)
+        git(root, "worktree", "remove", "--force", "--force", full)
+        if os.path.isdir(full):
+            shutil.rmtree(full, ignore_errors=True)
+        removed.append(rel)
+    git(root, "worktree", "prune")
+    return removed
+
+
+def create(root, base_sha, names):
+    """({name: path}, problem). Creates one detached worktree per name; all or nothing."""
+    created = {}
+    for name in names:
+        rel = worktree_path(base_sha, name)
+        if os.path.exists(os.path.join(root, rel)):
+            remove(root, created.values())
+            return None, ("{} already exists: a run with this base_sha is still open or crashed. Finish it or "
+                          "end it with run_ctl end; for a crashed run, remove it with "
+                          "`git worktree remove --force {}`".format(rel, rel))
+        res = git(root, "worktree", "add", "--detach", rel, base_sha)
+        if res.returncode != 0:
+            remove(root, list(created.values()) + [rel])
+            return None, "could not create the worktree {}: {}".format(rel, res.stderr.decode().strip()[:300])
+        created[name] = rel
+    return created, None
+
+
+def commit_worktree(root, rel, base_sha):
+    """(sha, problem): commit everything in the worktree except generated artifacts (hash_exclude).
+    sha is None when the lane changed nothing."""
+    path = os.path.join(root, rel)
+    if not os.path.isdir(path):
+        return None, "worktree {} is missing".format(rel)
+    git(path, "add", "-A", "--", ".", *_pathspec(*_patterns()))
+    if git(path, "diff", "--cached", "--quiet").returncode != 0:
+        res = git(path, *COMMITTER, "commit", "-q", "--no-verify", "-m", "lane work")
+        if res.returncode != 0:
+            return None, "could not commit the worktree: {}".format(res.stderr.decode().strip()[:300])
+    sha = head(path)
+    if sha == base_sha:
+        return None, None
+    return sha, commit_problem(root, base_sha, sha)
 
 
 def commit_problem(root, base_sha, sha):
@@ -69,12 +117,14 @@ def commit_problem(root, base_sha, sha):
 
 
 def changed_paths(root, base_sha, sha):
+    """Files the commit changes vs base, without generated artifacts (hash_exclude)."""
+    dirs, files = _patterns()
     out = git(root, "diff", "--name-only", "-z", "--no-renames", base_sha, sha).stdout.decode()
-    return sorted(p for p in out.split("\0") if p)
+    return sorted(p for p in out.split("\0") if p and not _excluded(p, dirs, files))
 
 
 def patch(root, base_sha, sha):
-    return git(root, "diff", "--binary", "--no-renames", base_sha, sha).stdout
+    return git(root, "diff", "--binary", "--no-renames", base_sha, sha, "--", ".", *_pathspec(*_patterns())).stdout
 
 
 def apply(root, base_sha, sha):
@@ -96,17 +146,9 @@ def save_patch(root, run_id, name, base_sha, sha):
     return rel
 
 
-def cleanup(root, before):
-    """Remove every worktree under .claude/worktrees/ created since the `before` snapshot, and its
-    branch. Returns the removed paths."""
-    managed = os.path.realpath(os.path.join(root, WORKTREES)) + os.sep
-    removed = []
-    for path, branch in snapshot(root).items():
-        if path in before or not path.startswith(managed):
-            continue
-        git(root, "worktree", "remove", "--force", path)
-        if branch and branch.startswith("refs/heads/"):
-            git(root, "branch", "-D", branch[len("refs/heads/"):])
-        removed.append(os.path.relpath(path, root))
-    git(root, "worktree", "prune")
-    return removed
+def pending_worktrees(run, kinds):
+    """Repo-relative worktrees recorded by launches that never reported (pending_<kind>)."""
+    paths = []
+    for kind in kinds:
+        paths += list(((run or {}).get("pending_" + kind) or {}).get("worktrees", {}).values())
+    return paths
