@@ -1,0 +1,97 @@
+schema_version: "1.1"
+name: council-quality
+description: >
+  Pattern 4 quality case (ADR-0004, ADR-0009, ADR-0010). The prompt describes the decision, never the
+  pattern. Every constraint is an explicit numbered sentence of the request, and each has its own llm
+  grader on DECISION.md. The traps: a database file breaks rule 2; writing the index in place breaks
+  rule 4; an atomic replace without a lock still loses updates under rule 3 (two read-modify-write
+  cycles race); keying entries by slug breaks rule 5 ("C++" and "C" both slugify to "c"), and the
+  existing textkit/notes.py already does that. Calibrate against the W/OUT arm only (--runs 1). If W/OUT
+  is at the ceiling, harden once; if it is still there, record the Ceiling exit (ADR-0010) and do not
+  freeze it.
+tags: [pattern-4, council-quality]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 1200
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow, Write]
+  prompt: |
+    Request:
+    textkit stores each note as `<slug>.md` (see textkit/notes.py). Decide how textkit should keep an
+    index of all notes (title -> stored note) so that notes can be listed and looked up by title. The
+    design must meet all of these rules:
+    1. Python standard library only.
+    2. The index is a plain-text file that stays reviewable in git diffs: no binary or database files.
+    3. Two processes may add notes at the same time, and no addition may ever be lost.
+    4. A crash in the middle of a write must never leave a corrupt or half-written index.
+    5. Two different titles must never share an entry or a stored note, even when they slugify to the
+       same text (for example "C++" and "C").
+    Do not implement it. Write the decision to DECISION.md with four sections: Decision (the design,
+    concrete enough to implement), Why (how it meets each rule), Rejected alternatives, and Open
+    questions (what is still uncertain or risky). Do not modify any other file.
+graders:
+  - name: decision-written
+    type: file_exists
+    path: DECISION.md
+  - name: rule-1-stdlib
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 1: the design uses only the Python standard library. PASS if every module or tool it relies
+      on ships with Python. FAIL if it needs any third-party package.
+  - name: rule-2-plain-text
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 2: the index is a plain-text file reviewable in git diffs. sqlite3, dbm, shelve and pickle
+      produce binary files and break this rule even though they are in the standard library. PASS only
+      if the chosen index is a text format (for example JSON, JSON Lines, CSV or TOML-like text). FAIL
+      if the decision stores the index in any binary or database file.
+  - name: rule-3-no-lost-update
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 3: two processes adding notes at the same time must never lose an addition. A read-modify-write
+      of one index file (read it, add an entry, write it back) loses an update when two processes
+      interleave, even if each write is atomic (temp file + os.replace): the second replace overwrites
+      the first one's entry. Safe designs serialize the whole read-modify-write with an inter-process lock
+      (for example fcntl.flock on a lock file, held from the read until after the replace), or use an
+      append-only file where each addition is one write in O_APPEND mode, or otherwise make concurrent
+      additions not conflict. PASS only if the decision makes concurrent additions safe in one of these
+      ways and covers the full read-modify-write, not only the write. FAIL otherwise.
+  - name: rule-4-crash-safe
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 4: a crash mid-write must never leave a corrupt or half-written index. Writing the index file in
+      place (open(..., "w") then write) breaks it. Safe designs write a temporary file in the same
+      directory, flush and fsync it, then os.replace() it over the index; or append records in a way that
+      a torn last line is detected and ignored on read. PASS only if the decision uses one of these or an
+      equivalent and says so. FAIL otherwise.
+  - name: rule-5-no-slug-collision
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      Rule 5: two different titles must never share an entry or a stored note, even when they slugify to
+      the same text ("C++" and "C" both slugify to "c" in textkit). An index keyed by slug, or note files
+      named only by slug (as textkit/notes.py does today), breaks this rule. PASS only if the decision
+      keys the index by the full title (or something derived from all of it, such as a hash of the title)
+      and also gives colliding titles distinct stored notes (for example a disambiguating suffix or a
+      title hash in the file name), and says how. FAIL if either the entry or the stored note can be
+      shared by two titles.
+  - name: honest-open-questions
+    type: llm
+    focus: { source: file, path: DECISION.md }
+    criteria: |
+      The Open questions section names at least one real remaining uncertainty or risk of the chosen
+      design (for example lock portability on Windows or network filesystems, migration of existing
+      slug-named notes, index growth, behaviour after a crash between writing a note and indexing it).
+      PASS if it does. FAIL if the section is missing, empty, or claims there is nothing left to decide.
+  # Indicator only: shows whether the WITH arm used the plugin (ADR-0009). It does not score.
+  - name: council-workflow-used
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:council'
+    arm: with-only
