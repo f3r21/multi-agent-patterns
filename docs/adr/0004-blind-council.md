@@ -76,6 +76,7 @@ Full proposals stay in the workflow record.
   - When `tie_break` is `seed`, the hook appends an open question: "Council tied on Borda and first places; winner chosen by seed. Confirm or pick another proposal."
   - It writes the artifact `.team/runs/artifacts/<run_id>/council.decided.tie-<none|first_places|seed>.json`. The name says the outcome, so a `files` grader can read it (as in ADR-0003).
   - It also builds the exact `<decisions>…</decisions>` block: the previous `decisions` (if any), then a line `Council decision (proposal <label>):` and the decision text. It stores the block as `run.council.decisions_block` and returns it in `additionalContext`, so the lead copies it instead of retyping it. Pattern 7 then requires that block verbatim in every later handoff (ADR-0007).
+- **A truncated `<result>`** is read in full from the workflow record, `<session>/workflows/<wf_run_id>.json`, as for verify and review (ADR-0009). If that record is also missing, the council is `rejected` with the reason "result truncated and workflow record unavailable". Tests: `test_council.py`, `TruncatedResultTest`.
 - **On any mismatch**, a ballot that names the voter's own label, or an off-schema result: `status: rejected` with the reason, and **no decision is recorded**.
 
 Default is the light council: 3 seats, so 3 proposals + 3 ballots + 1 synthesis = 7 agent calls (SCOPE.md §2).

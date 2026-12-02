@@ -203,7 +203,9 @@ def finish(r, store):
 
 
 if kind == council.NAME:
-    record, message = council.process(pending, status == "completed", result, status)
+    # A cut <result> was already read from the workflow record above, when it exists.
+    record, message = council.process(pending, status == "completed", result, status,
+                                      truncated=result is None and bool(TRUNCATED.search(raw)))
     artifact = os.path.join(".team", "runs", "artifacts", run["run_id"], council.artifact_name(record))
     os.makedirs(os.path.dirname(os.path.join(root, artifact)), exist_ok=True)
     with open(os.path.join(root, artifact), "w") as f:

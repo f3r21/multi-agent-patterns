@@ -150,11 +150,17 @@ def decisions_block(previous, winner, decision):
     return "<decisions>\n{}\n</decisions>".format("\n".join(lines))
 
 
-def process(pending, completed, result, status_text):
+TRUNCATED = "result truncated and workflow record unavailable"
+
+
+def process(pending, completed, result, status_text, truncated=False):
     """(record, message) for a council notification. Only a result that matches the hook's own recount,
-    in every recounted field, becomes a decision."""
+    in every recounted field, becomes a decision. `truncated`: the notification cut <result> and the
+    caller found no workflow record to read the full result from (ADR-0009)."""
     if not completed:
         return {"status": "not_completed"}, "Council did not complete (status: {}). {}".format(status_text, RELAUNCH)
+    if result is None and truncated:
+        return {"status": "rejected", "reason": TRUNCATED}, "Council result rejected: {}. {}".format(TRUNCATED, RELAUNCH)
     seats = pending["seats"]
     if not _schema_ok(result, len(seats)):
         return ({"status": "rejected", "reason": "the result does not match the council schema"},

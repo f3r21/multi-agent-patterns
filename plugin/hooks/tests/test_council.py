@@ -268,5 +268,54 @@ class NotificationTest(CouncilHookCase):
                 self.assertEqual(self.run_state()["council"]["open_questions"], SYNTH["open_questions"])
 
 
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class TruncatedResultTest(CouncilHookCase):
+    """The notification cuts <result> at ~8000 chars; the hook reads the full result from the workflow
+    record, as for verify and review (ADR-0009)."""
+    LAUNCH = "toolu_fixture_07"  # the id of the launched-workflow fixture
+    SUFFIX = "\n... (truncated 4182 chars, full result in /tmp/tasks/wfixture02.output)"
+
+    def launch_council(self):
+        self.assertExit(self.launch(council_args(), tool_use_id=self.LAUNCH), 0)
+        p = self.payload("posttooluse_workflow_review_launched")
+        p["tool_input"] = {"name": COUNCIL, "args": council_args()}
+        self.assertExit(self.run_hook("on_workflow_launched.py", p), 0)
+
+    def write_record(self, result):
+        d = os.path.join(self.projects_dir(), S1, "workflows")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "wf_fixture-0002.json"), "w") as f:
+            json.dump({"runId": "wf_fixture-0002", "taskId": "wfixture02", "status": "completed", "result": result}, f)
+
+    def notify_truncated(self, result):
+        p = self.payload("userpromptsubmit_review_notification",
+                         transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        full = '{"verdict":"APPROVE","findings":[],"refuted":[],"unverified":0,"capped":0,"capped_blocking":0}'
+        p["prompt"] = p["prompt"].replace(full, json.dumps(result)[:300] + self.SUFFIX)
+        r = self.run_hook("on_verdict.py", p)
+        self.assertExit(r, 0)
+        return r
+
+    def test_a_truncated_result_is_read_from_the_workflow_record(self):
+        result = run_council(council_args(), dict(three_proposals(), synthesize=SYNTH))["result"]
+        self.launch_council()
+        self.write_record(result)
+        r = self.notify_truncated(result)
+        rec = self.run_state()["council"]
+        self.assertEqual((rec["status"], rec["winner"]), ("decided", result["winner"]))
+        self.assertIn(rec["decisions_block"], self.context(r))
+
+    def test_a_truncated_result_without_a_record_is_rejected_for_that_reason(self):
+        result = run_council(council_args(), dict(three_proposals(), synthesize=SYNTH))["result"]
+        self.launch_council()
+        r = self.notify_truncated(result)
+        rec = self.run_state()["council"]
+        self.assertEqual(rec["status"], "rejected")
+        self.assertEqual(rec["reason"], "result truncated and workflow record unavailable")
+        self.assertNotIn("schema", self.context(r))
+        self.assertIn("result truncated and workflow record unavailable", self.context(r))
+
+
 if __name__ == "__main__":
     unittest.main()
