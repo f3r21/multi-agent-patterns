@@ -23,7 +23,7 @@ A **dynamic workflow** by default:
 ## Implementation (M1)
 - `plugin/workflows/review.js`, launched with the Workflow tool as `multi-agent-patterns:review`, args `{original_task, decisions?}`. Without `original_task` it refuses to run (Pattern 6), and every agent prompt carries `<original_task>` and `<decisions>` verbatim.
 - **Find:** the three existing specialists (`security`, `simplicity`, `edge-case`) run as a `pipeline`, so each dimension starts verifying as soon as its finder returns. No `ux` reviewer and no `dimensions` arg in v1.
-- **Verify:** one fresh `finding-verifier` (read-only, `sonnet`) per finding. It returns `{confirmed, severity, evidence}`, and `evidence` must be at least 20 characters.
+- **Verify:** one fresh `finding-verifier` (read-only, `sonnet`) per finding. It returns `{confirmed, severity, evidence}`. The 20-character minimum for `evidence` is checked in code, for refutations only, and is not in the schema: the harness enforces schema constraints itself and throws after 5 retries, which turned a confirmation with short evidence into an `unverified` finding and skipped the retry below (found in run `wf_45c234f9-11e`, ADR-0004 *Evidence*).
 - **Rules enforced in code** (`review.js`, and again in `on_verdict.py`). No model emits the verdict:
   - The final severity of a confirmed finding is the **less severe** of the finder's and the verifier's ratings. Both are kept (`finder_severity`, `verifier_severity`) so evals can measure how much verifiers downgrade.
   - A verifier with no result is retried once. If it fails again, the finding is `unverified` and keeps the finder's severity.

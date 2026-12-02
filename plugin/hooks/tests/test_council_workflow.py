@@ -1,6 +1,8 @@
 """plugin/workflows/council.js under Node with a stubbed agent() (no LLM), ADR-0004.
 
-Same harness as test_lanes_workflow.py, with one addition for ballots: voters only see labels
+Same harness as test_lanes_workflow.py, with two additions. agent() enforces the schema's length and
+count constraints like the real harness: it throws instead of returning an over-long value
+(helpers.SCHEMA_STUB_JS). And for ballots: voters only see labels
 assigned at run time, so a vote stub {"rank_by_title": [...]} is answered by reading the
 <proposal label="X"> blocks of the vote prompt and ranking those labels in the given title order."""
 import json
@@ -9,9 +11,10 @@ import shutil
 import subprocess
 import unittest
 
+from helpers import SCHEMA_STUB_JS
 from test_lanes_workflow import WORKFLOWS
 
-HARNESS = """
+HARNESS = SCHEMA_STUB_JS + """
 const body = require('fs').readFileSync(process.argv[1], 'utf8').replace('export const meta', 'const meta')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('args', 'agent', 'phase', 'log', 'parallel', 'pipeline', body)
@@ -29,7 +32,7 @@ const agent = async (prompt, opts) => {
     for (const m of prompt.matchAll(/<proposal label="([A-Z])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
     return { ranking: r.rank_by_title.filter(t => t in shown).map(t => shown[t]), reason: 'stub' }
   }
-  return r === undefined ? null : r
+  return r === undefined ? null : harnessResult(rest.schema, r)
 }
 const parallel = thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
 run(stub.args, agent, () => {}, () => {}, parallel, null)
@@ -137,6 +140,16 @@ class VoteTest(unittest.TestCase):
         self.assertIn("As [redacted], a [redacted], I keep it in memory.", shown)
         self.assertIn("[redacted] [redacted] would call this [redacted] thinking.", shown)
         self.assertEqual(out["result"]["redactions"], 5)
+
+    def test_an_over_long_proposal_is_clipped_and_stays_on_the_ballot(self):
+        results = three_proposals(seat_1=proposal("T1", approach="a" * 2000, risks="r" * 900))
+        out = run_council(council_args(), results)
+        self.assertEqual(out["result"]["proposing"], [0, 1, 2])
+        [vote] = [c for c in calls_by_prefix(out, "vote:") if c["label"] != "vote:seat-1"][:1]
+        self.assertIn("approach: " + "a" * 1499 + "…", vote["prompt"])
+        [call] = [c for c in calls_by_prefix(out, "propose:") if c["label"] == "propose:seat-1"]
+        self.assertTrue(all("maxLength" not in p for p in call["schema"]["properties"].values()))
+        self.assertIn("1500", call["prompt"])
 
     def test_a_dead_proposer_casts_no_ballot(self):
         results = three_proposals()
@@ -301,14 +314,27 @@ class SynthesizeTest(unittest.TestCase):
         self.assertEqual(out["result"]["status"], "no_synthesis")
         self.assertIsNone(out["result"]["decision"])
 
-    def test_the_synthesizer_schema_caps_the_decision_and_the_list_items(self):
+    def test_the_caps_live_in_code_not_in_the_synthesizer_schema(self):
+        # The harness enforces schema caps itself and throws after 5 retries (run wf_45c234f9-11e),
+        # so a cap in the schema would skip the shorten-retry below and kill the workflow.
         out = run_council(council_args(), dict(three_proposals(), synthesize=SYNTH))
         [call] = calls_by_prefix(out, "synthesize")  # a decision within the cap needs no retry
         props = call["schema"]["properties"]
-        self.assertEqual(props["decision"]["maxLength"], 1200)
+        self.assertNotIn("maxLength", props["decision"])
         for key in ("dissent", "open_questions"):
-            self.assertEqual((props[key]["maxItems"], props[key]["items"]["maxLength"]), (5, 300))
+            self.assertNotIn("maxItems", props[key])
+            self.assertNotIn("maxLength", props[key]["items"])
+        self.assertIn("about 900 characters", call["prompt"])
+        self.assertIn("1200", call["prompt"])
         self.assertEqual(out["result"]["status"], "decided")
+
+    def test_long_dissent_and_open_questions_are_clipped_in_code(self):
+        synth = dict(SYNTH, dissent=["d" * 400] * 7, open_questions=["q" * 400] * 7)
+        r = run_council(council_args(), dict(three_proposals(), synthesize=synth))["result"]
+        self.assertEqual(r["status"], "decided")
+        for key in ("dissent", "open_questions"):
+            self.assertEqual(len(r[key]), 5)
+            self.assertTrue(all(len(t) == 300 for t in r[key]))
 
     def test_an_over_long_decision_is_asked_once_to_shorten_never_truncated(self):
         long, short = "L" * 1400, "S" * 900

@@ -12,11 +12,14 @@ const DEFAULT_SEATS = [
   { model: 'sonnet', effort: 'medium', stance: 'minimalist' },
   { model: 'sonnet', effort: 'medium', stance: 'risk-first' },
 ]
+// Length caps are enforced in code (clip(), fits()), never in a schema: the harness validates schema
+// constraints itself, retries 5 times and then throws, so an over-long field would lose a seat or kill
+// the run instead of being clipped or shortened (run wf_45c234f9-11e).
 const CAPS = { title: 120, approach: 1500, tradeoffs: 600, risks: 600 }
 const MODEL_WORDS = ['opus', 'sonnet', 'haiku', 'fable', 'claude']
 const PROPOSAL_SCHEMA = {
   type: 'object',
-  properties: Object.fromEntries(Object.entries(CAPS).map(([k, max]) => [k, { type: 'string', maxLength: max }])),
+  properties: Object.fromEntries(Object.keys(CAPS).map(k => [k, { type: 'string' }])),
   required: Object.keys(CAPS),
 }
 
@@ -74,7 +77,9 @@ function proposerPrompt(seat) {
   return context +
     `Propose one answer to the question, arguing from this stance: ${seat.stance}.\n` +
     'Ground it in the repository (read what you need; change nothing). Fill every field of the schema: a short title, ' +
-    'the approach, its tradeoffs and its risks. Do not name yourself, your model or your stance anywhere in the ' +
+    'the approach, its tradeoffs and its risks. Longer fields are cut at ' +
+    Object.entries(CAPS).map(([k, max]) => `${k} ${max}`).join(', ') +
+    ' characters. Do not name yourself, your model or your stance anywhere in the ' +
     'proposal: other agents will judge it without knowing who wrote it.'
 }
 
@@ -191,7 +196,8 @@ function synthPrompt() {
     `A blind vote picked proposal ${winner} (Borda points: ${labels.map(l => `${l} ${scores[l]}`).join(', ')}; ` +
     `tie-break: ${tieBreak}).\n\n${block(winner)}\n\nOther proposals:\n${dissent.join('\n')}\n\n` +
     `Voters' reasons:\n${reasons.join('\n') || '(none)'}\n\n` +
-    `Write the decision from proposal ${winner}: what will be done, in at most ${DECISION_CHARS} characters, concrete ` +
+    `Write the decision from proposal ${winner}: what will be done, in about 900 characters (${DECISION_CHARS} is a ` +
+    'hard limit), concrete ' +
     'enough to hand to the people who implement it. Do not switch to another proposal. Put ideas from the other ' +
     'proposals and the voters\' objections in dissent, and anything only a human can settle in open_questions. ' +
     'Read the repository if you need to; change nothing.'
@@ -202,9 +208,9 @@ function clipList(items) {
 const SYNTH_SCHEMA = {
   type: 'object',
   properties: {
-    decision: { type: 'string', maxLength: DECISION_CHARS },
-    dissent: { type: 'array', items: { type: 'string', maxLength: ITEM_CHARS }, maxItems: LIST_ITEMS },
-    open_questions: { type: 'array', items: { type: 'string', maxLength: ITEM_CHARS }, maxItems: LIST_ITEMS },
+    decision: { type: 'string' },
+    dissent: { type: 'array', items: { type: 'string' } },
+    open_questions: { type: 'array', items: { type: 'string' } },
   },
   required: ['decision', 'dissent', 'open_questions'],
 }

@@ -7,10 +7,15 @@ lane at the path the workflow computes, and record the owners and the worktrees 
 Before /council runs, validate its args and record its seed and seats, from which the notification
 hook re-derives the labels and re-counts the vote (ADR-0004, lib/council.py).
 
+A plugin workflow launched other than by name (a resume, or a copy of its script via scriptPath or
+script) is refused, run or no run: it would skip this hook and the result hook (run wf_45c234f9-11e).
+
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
+import glob
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +39,35 @@ def workflow_args(tool_input):
     return args if isinstance(args, dict) else {}
 
 
+META = re.compile(r"export const meta = \{.*?\bname:\s*'([^']*)'.*?\bdescription:\s*'([^']*)'", re.S)
+WORKFLOWS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workflows")
+
+
+def plugin_workflow(tool_input):
+    """The plugin workflow name whose meta (name and description) the scriptPath or inline script carries,
+    else None. A copy with an edited description passes: this guards against drift, not tampering."""
+    script = tool_input.get("script")
+    if not isinstance(script, str):
+        try:
+            with open(tool_input.get("scriptPath") or "") as f:
+                script = f.read()
+        except (OSError, TypeError, ValueError):
+            return None
+    m = META.search(script)
+    for path in glob.glob(os.path.join(WORKFLOWS, "*.js")) if m else ():
+        with open(path) as f:
+            own = META.search(f.read())
+        if own and own.groups() == m.groups():
+            return m.group(1)
+    return None
+
+
+def refuse_unnamed(short):
+    rs.block('{0} not launched: plugin pattern workflows must be launched by name (Workflow name '
+             '"{1}{0}") without scriptPath, script or resumeFromRunId, so the plugin hooks can check and '
+             'record them. Relaunch it by name with the same args.'.format(short, rs.PREFIX))
+
+
 payload = rs.read_payload()
 event = payload.get("hook_event_name")
 if event == "UserPromptExpansion":
@@ -43,9 +77,15 @@ if event == "UserPromptExpansion":
 else:
     tool_input = payload.get("tool_input") or {}
     name = (tool_input.get("skill") if payload.get("tool_name") == "Skill" else tool_input.get("name")) or ""
+    if payload.get("tool_name") == "Workflow" and not name:
+        copied = plugin_workflow(tool_input)
+        if copied:
+            refuse_unnamed(copied)
 if not name.startswith(rs.PREFIX):
     sys.exit(0)
 short = name[len(rs.PREFIX):]
+if payload.get("tool_name") == "Workflow" and (payload.get("tool_input") or {}).get("resumeFromRunId"):
+    refuse_unnamed(short)
 # A typed /verify or /review cannot bind a tool_use_id, so only the Workflow tool call opens its run.
 if short in rs.EPHEMERAL and event == "UserPromptExpansion":
     sys.exit(0)
