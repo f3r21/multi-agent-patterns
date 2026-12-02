@@ -108,6 +108,16 @@ def _check(done, text):
     return ("- [x] " if done else "- [ ] ") + text
 
 
+def sandbox_line(run):
+    """The run-start sandbox check (lib/sandbox_check.py), in one escaped line; None if the run has no record."""
+    check = run.get("sandbox")
+    if not check:
+        return None
+    if check.get("ok"):
+        return "Sandbox: protected"
+    return "Sandbox: not protected ({})".format(_md("; ".join(check.get("missing") or [])))
+
+
 def render(run, current, max_rounds):
     state, reasons = status(run, current, max_rounds)
     c, verdict, review = _council(run), run.get("verdict") or {}, run.get("review") or {}
@@ -122,6 +132,8 @@ def render(run, current, max_rounds):
            "- Date: {} (UTC)".format(date)]
     if run.get("base_sha"):
         out.append("- Verdicts cover: `{}`..working tree (every commit of the run included)".format(run["base_sha"][:12]))
+    if sandbox_line(run):
+        out.append("- " + sandbox_line(run))
     out += ["", "## Status", "", "**{}**".format(state)]
     out += [""] + ["- {}".format(r) for r in reasons] if reasons else []
     out += ["", "## Original task", "", _fence(run.get("original_task") or "(no council was launched)")]

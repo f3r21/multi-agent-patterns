@@ -126,6 +126,13 @@ class RenderTest(HookTestCase):
         out = self.render(shipped_run(base_sha="b" * 40))
         self.assertIn("- Verdicts cover: `bbbbbbbbbbbb`..working tree (every commit of the run included)", out.split("\n"))
 
+    def test_the_header_names_the_sandbox_state_escaped(self):
+        unprotected = {"ok": False, "mode": "warn", "missing": ["sandbox.enabled is not true", "a <b> | c"]}
+        lines = self.render(shipped_run(sandbox=unprotected)).split("\n")
+        self.assertIn("- Sandbox: not protected (sandbox.enabled is not true; a &lt;b&gt; \\| c)", lines)
+        self.assertIn("- Sandbox: protected", self.render(shipped_run(sandbox={"ok": True, "missing": []})).split("\n"))
+        self.assertFalse([l for l in self.render(shipped_run()).split("\n") if l.startswith("- Sandbox")])
+
     def test_the_original_task_fence_is_longer_than_any_backtick_run_inside_it(self):
         out = self.render(shipped_run(original_task="Use ```` fences ```` here."))
         self.assertIn("`````\nUse ```` fences ```` here.\n`````", out)
@@ -195,6 +202,13 @@ class StatusCommandTest(RunCtlCase):
         lines = self.status_lines()
         self.assertEqual(lines[0], "COORDINATOR status: NEEDS HUMAN REVIEW")
         self.assertIn("- 1 open question(s)", lines)
+
+    def test_status_and_end_print_the_sandbox_state(self):
+        self.start_run(pattern="super-team")
+        rs.update(self.root, S1, lambda r: r.update(sandbox={"ok": False, "mode": "warn", "missing": ["x is off"]}))
+        self.assertEqual(self.status_lines()[1], "Sandbox: not protected (x is off)")
+        r = self.run_ctl("end", "--session", S1)
+        self.assertIn("Sandbox: not protected (x is off)", r.stdout.split("\n"))
 
     def test_other_runs_print_only_the_run_state(self):
         self.start_run(pattern="parallel-lanes")

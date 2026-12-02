@@ -25,7 +25,10 @@ def write_coordinator(root, run):
 def coordinator_status(root, run):
     """The status COORDINATOR.md would have now, with its reasons, one per line."""
     state, reasons = coordinator.status(run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
-    return "\n".join(["COORDINATOR status: {}".format(state)] + ["- {}".format(r) for r in reasons])
+    lines = ["COORDINATOR status: {}".format(state)]
+    if coordinator.sandbox_line(run):
+        lines.append(coordinator.sandbox_line(run))
+    return "\n".join(lines + ["- {}".format(r) for r in reasons])
 
 
 def add_note(run, kind, text):
@@ -64,6 +67,8 @@ def main(argv=None):
                 args.session, " Removed {} worktree(s) of a launch that never reported.".format(len(removed)) if removed else ""))
             if super_team.active(run):
                 print("Wrote {}.".format(write_coordinator(root, run)))
+                if coordinator.sandbox_line(run):
+                    print(coordinator.sandbox_line(run))
         elif args.cmd == "note":
             rs.update(root, args.session, lambda r: add_note(r, args.kind, args.text))
             print("Note recorded ({}).".format(args.kind))

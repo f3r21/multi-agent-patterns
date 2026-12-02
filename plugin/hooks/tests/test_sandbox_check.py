@@ -141,3 +141,46 @@ class RunStartTest(HookTestCase):
         rs.start(self.root, S1, "build-verify", self.root)
         r = self.start()
         self.assertEqual(r.stdout.strip(), "")
+
+
+class ReminderTest(HookTestCase):
+    """The run-start warning is drawn under the Skill/Workflow call that opened the run, where it is easy to miss
+    (M3 layer (c) run). on_verdict.py repeats it once, as systemMessage only, at the run's next prompt."""
+
+    def start(self):
+        return self.run_hook("on_run_entry.py", self.payload("pretooluse_skill_build_verify"))
+
+    def prompt(self, text="go on"):
+        p = self.payload("userpromptsubmit_review_notification", prompt=text)
+        r = self.run_hook("on_verdict.py", p)
+        self.assertExit(r, 0)
+        return json.loads(r.stdout) if r.stdout.strip() else {}
+
+    def test_the_next_prompt_repeats_it_once_for_the_user_only(self):
+        self.start()
+        out = self.prompt()
+        self.assertIn("not protected by the sandbox", out["systemMessage"])
+        self.assertNotIn("hookSpecificOutput", out)  # never steers the model
+        self.assertEqual(self.prompt(), {})
+        self.assertTrue(self.run_state()["sandbox_reminded"])
+
+    def test_a_protected_run_or_no_run_adds_nothing(self):
+        self.assertEqual(self.prompt(), {})
+        self.assertIsNone(self.run_state())
+        if RunStartTest.machine_managed_settings():
+            self.skipTest("managed settings on this machine can change the result")
+        self.write(".claude/settings.json", json.dumps(GOOD))
+        self.start()
+        self.assertEqual(self.prompt(), {})
+
+    def test_a_workflow_notification_carries_both_its_result_and_the_reminder(self):
+        self.start()
+        launch = self.payload("pretooluse_workflow_review")
+        self.assertExit(self.run_hook("on_run_entry.py", launch), 0)
+        r = self.run_hook("on_verdict.py", self.payload("userpromptsubmit_review_notification"))
+        self.assertExit(r, 0)
+        out = json.loads(r.stdout)
+        self.assertIn("Review APPROVE recorded", out["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("sandbox", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("not protected by the sandbox", out["systemMessage"])
+        self.assertEqual(self.run_state()["review"]["verdict"], "APPROVE")
