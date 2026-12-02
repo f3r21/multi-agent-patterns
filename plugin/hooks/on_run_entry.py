@@ -20,6 +20,7 @@ from lib import best_of_n as bon  # noqa: E402
 from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
 from lib import sandbox_check  # noqa: E402
+from lib import super_team  # noqa: E402
 from lib import worktrees as wt  # noqa: E402
 
 
@@ -51,6 +52,11 @@ if short in rs.EPHEMERAL and event == "UserPromptExpansion":
 
 root, sid = rs.project_root(payload), payload.get("session_id")
 run = rs.guarded_run(payload)
+if super_team.active(run) and payload.get("tool_name") == "Workflow":
+    problem = super_team.workflow_problem(run, short, workflow_args(payload.get("tool_input") or {}),
+                                          rs.config()["max_rounds"])
+    if problem:
+        rs.block("{} not launched: {}".format(short, problem))
 notes = []
 owners = None
 pending = None
@@ -113,6 +119,8 @@ try:
     elif pending is not None:
         rs.update(root, sid, lambda r: r.update({"pending_" + short: pending,
                                                  "owners": dict(r.get("owners") or {}, **(owners or {}))}))
+        if short == council.NAME and super_team.active(run):
+            rs.update(root, sid, lambda r: super_team.count_council(r, pending["original_task"]))
     elif short in rs.EPHEMERAL and event == "PreToolUse":
         sha = diff_hash(root)
         rs.update(root, sid, lambda r: r.update({"pending_" + short: {

@@ -26,6 +26,7 @@ from lib.diff_hash import diff_hash  # noqa: E402
 from lib import best_of_n as bon  # noqa: E402
 from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
+from lib import super_team  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
 BLOCKING = ("blocker", "major")
@@ -281,6 +282,8 @@ def store(r):
             r["verdict"] = dict(record, round=r["iterations"])
         else:
             r["review"] = record
+            if super_team.active(r) and record["verdict"] == "CHANGES_REQUESTED":
+                r["loop_iterations"] = int(r.get("loop_iterations") or 0) + 1  # S5 (ADR-0007)
 
 
 def apply(r):
@@ -313,4 +316,6 @@ elif record is not None:
         message += " (The result said APPROVE, but a blocker or major finding makes it CHANGES_REQUESTED.)"
     if record["findings"]:
         message += " Findings: " + "; ".join(finding_line(f) for f in record["findings"])
+    if super_team.active(updated) and record["verdict"] == "CHANGES_REQUESTED":
+        message += " " + super_team.loop_message(updated["loop_iterations"], max_rounds)
 rs.emit_context("UserPromptSubmit", message)
