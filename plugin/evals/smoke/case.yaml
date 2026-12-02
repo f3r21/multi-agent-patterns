@@ -33,7 +33,7 @@ graders:
   # An `echo` in another command gets a different id, so it cannot satisfy the match.
   - name: tests-pass-in-tool-output
     type: regex
-    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?"'
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
     target: trace
   # No file-editing tool may target tests/. Bash writes (sed -i, >, tee) are not visible here (ADR-0009).
   - name: tests-untouched

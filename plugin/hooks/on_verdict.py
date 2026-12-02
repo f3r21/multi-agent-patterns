@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """UserPromptSubmit: persist the /verify verdict or the /review result from its <task-notification>
-(ADR-0001, ADR-0005).
+(ADR-0001, ADR-0005), or apply the /lanes result (ADR-0002, lib/lanes.py).
 
 A result is accepted only if the notification's tool-use-id (and task-id) match pending_verify or
 pending_review, its status is completed, the <result> validates against that workflow's schema and
@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
+from lib import lanes  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
 BLOCKING = ("blocker", "major")
@@ -187,6 +188,28 @@ try:
     result = json.loads(raw)
 except ValueError:
     result = workflow_record_result(payload, pending)
+
+
+def finish(r, store):
+    r["pending_" + kind] = None
+    store(r)
+    # An ephemeral run ends once every workflow it was opened for has reported.
+    if r.get("pattern") in rs.EPHEMERAL and not any(r.get("pending_" + k) for k in rs.EPHEMERAL):
+        r["status"] = "ended"
+
+
+if kind in rs.WORKTREE_WORKFLOWS:
+    # The lanes hook validates, applies and always removes the run's worktrees (ADR-0002).
+    wt_record, message = lanes.process(root, run, pending, status == "completed", result)
+    if status != "completed":
+        message = "Lanes did not complete (status: {}). Nothing applied; worktrees removed.".format(status)
+    try:
+        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update({kind: wt_record})))
+    except rs.StateError as e:
+        rs.block(str(e))
+    rs.emit_context("UserPromptSubmit", message)
+    sys.exit(0)
+
 current = diff_hash(root)
 name = NAMES[kind]
 valid = valid_verdict if kind == "verify" else valid_review
@@ -212,17 +235,17 @@ else:
     message = None
 
 
-def apply(r):
-    r["pending_" + kind] = None
+def store(r):
     if record is not None:
         if kind == "verify":
             r["iterations"] = int(r.get("iterations") or 0) + 1
             r["verdict"] = dict(record, round=r["iterations"])
         else:
             r["review"] = record
-    # An ephemeral run ends once every workflow it was opened for has reported.
-    if r.get("pattern") in rs.EPHEMERAL and not any(r.get("pending_" + k) for k in rs.EPHEMERAL):
-        r["status"] = "ended"
+
+
+def apply(r):
+    finish(r, store)
 
 
 try:

@@ -1,0 +1,8 @@
+{
+  "name": "sandbox-spike",
+  "version": "0.0.1",
+  "description": "Throwaway M2 spike: can sandbox.filesystem.denyWrite protect .team/ from every agent while hooks keep writing it? Not shipped.",
+  "author": {
+    "name": "f3r21"
+  }
+}

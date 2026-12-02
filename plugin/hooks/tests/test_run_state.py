@@ -10,7 +10,7 @@ class RunStartTest(HookTestCase):
         r = self.run_hook("on_run_entry.py", self.payload("pretooluse_skill_build_verify"))
         self.assertExit(r, 0)
         run = self.run_state()
-        self.assertEqual((run["status"], run["pattern"], run["run_id"]), ("active", "build-verify", S1))
+        self.assertEqual((run["status"], run["pattern"], run["run_id"]), ("active", "build-verify", S1 + "-1"))
         self.assertIn("run_ctl.py\" end --session " + S1, self.context(r))
 
     def test_typed_plugin_command_starts_run(self):
@@ -67,7 +67,7 @@ class AdoptTest(HookTestCase):
         self.start_run()
         rs.adopt(self.root, S2, S1)
         child, parent = self.run_state(S2), self.run_state(S1)
-        self.assertEqual((child["status"], child["run_id"], child["adopted_from"]), ("active", S1, S1))
+        self.assertEqual((child["status"], child["run_id"], child["adopted_from"]), ("active", S1 + "-1", S1))
         self.assertEqual((parent["status"], parent["adopted_by"]), ("adopted", S2))
 
     def test_adopt_requires_a_live_parent(self):

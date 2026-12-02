@@ -2,20 +2,31 @@
 """Pattern 1 completion gate (ADR-0001): an [IMPL] task completes only with a hook-persisted
 verifier PASS whose diff hash equals the current one, and which matches the latest verifier
 result in the workflow journal (outside the project tree, so a Bash-forged .team/ file fails). Ported from
-prototypes/teams-lab/hooks/gate_task_completed.py; the git-status ownership backstop arrives
-with Pattern 2 (M2)."""
+prototypes/teams-lab/hooks/gate_task_completed.py.
+
+Pattern 2 backstop (ADR-0002): when the run has lanes, any task completes only if every changed
+file belongs to some lane, whatever tool changed it (Bash writes bypass the Edit/Write gate). In a
+shared tree git cannot say which lane changed a file, so this is a union check."""
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
-from lib.diff_hash import diff_hash  # noqa: E402
+from lib import ownership  # noqa: E402
+from lib.diff_hash import changed_files, diff_hash  # noqa: E402
 from lib.journal import check_pass  # noqa: E402
 
 payload = rs.read_payload()
 run = rs.guarded_run(payload)
 if run is None or run.get("pattern") in rs.EPHEMERAL:
     sys.exit(0)
+owners = run.get("owners") or {}
+if owners:
+    stray = [f for f in changed_files(rs.project_root(payload))
+             if not any(ownership.owns(p, f) for p in owners.values())]
+    if stray:
+        rs.block("changed files outside every lane's ownership: {}. Revert them, or have the lead "
+                 "reassign a lane's scope.".format(", ".join(stray[:10])))
 if "[IMPL]" not in (payload.get("task_subject") or ""):
     sys.exit(0)
 verdict = run.get("verdict") or {}

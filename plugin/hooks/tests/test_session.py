@@ -88,7 +88,7 @@ class SessionEndAndRunCtlTest(HookTestCase):
     def test_run_ctl_adopt(self):
         self.start_run()
         self.assertEqual(self.run_ctl("adopt", "--session", S3, "--from", S1).returncode, 0)
-        self.assertEqual(self.run_state(S3)["run_id"], S1)
+        self.assertEqual(self.run_state(S3)["run_id"], S1 + "-1")
 
     def test_run_ctl_has_no_verdict_command(self):
         help_text = self.run_ctl("--help").stdout

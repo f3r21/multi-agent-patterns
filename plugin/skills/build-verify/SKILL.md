@@ -9,6 +9,9 @@ Invoking this skill starts a **pattern run** for this session (a plugin hook doe
 session's `run_ctl` command). While the run is active, plugin hooks enforce the rules below. A blocked
 tool call is the rule working: fix the cause, do not work around it.
 
+## Sandbox
+The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbox stops Bash from writing it. At run start a hook checks the project settings and tells the user if the run is not protected. The recommended `.claude/settings.json`: `{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "filesystem": {"denyWrite": [".team", ".claude/settings.json", ".claude/settings.local.json"]}}}`, with no `excludedCommands`. Do not change these settings yourself during a run; the hooks block it.
+
 ## Rules enforced in this run
 - **Handoffs carry the task verbatim.** Every task you create, and every teammate or plugin agent you
   spawn, must include both blocks:

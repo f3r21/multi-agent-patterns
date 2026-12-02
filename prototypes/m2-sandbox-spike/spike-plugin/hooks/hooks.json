@@ -1,0 +1,14 @@
+{
+  "description": "M2 sandbox spike: on every SessionStart and PreToolUse(Bash), a hook appends a line to .team/runs/hook-probe.jsonl. It never blocks.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/probe_write.py\"" }] }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/probe_write.py\"" }]
+      }
+    ]
+  }
+}

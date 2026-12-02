@@ -23,8 +23,9 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
 - Shell env vars reached the shell-launched parent's hooks but not the daemon-launched fork's. `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_ROOT` reached both.
 
 ## Decision
-1. **Run key = `session_id`.** Run state lives in `.team/runs/<session_id>.json`:
+1. **Run key = `session_id`.** A session's current run lives in `.team/runs/<session_id>.json`:
    `{run_id, pattern, status: active|ended, started_at, owners: {}, pending_verify, verdict, iterations}`. `.team/` is gitignored.
+   - **Each run has its own `run_id`** = `<session_id>-<n>` (M2). When a session starts a new run, its previous run, which is no longer live, moves to `.team/runs/history/<run_id>@<session_id>.json` (a run still marked `active` but past its TTL is archived as `expired`). Consecutive runs in one session therefore never overwrite each other's verdict, review or iterations, and every gate still finds the live run by `session_id`.
 2. **Start is deterministic and written by a hook** (CLAUDE.md rule 2). Two entry points, both needed (M1 spike Q1):
    - `PreToolUse` with matcher `Skill|Workflow`, when `tool_input.skill` or `tool_input.name` starts with `multi-agent-patterns:`.
    - `UserPromptExpansion` when `command_source` is `plugin` and `command_name` starts with `multi-agent-patterns:` (typed slash command; it never reaches `Skill`).
@@ -60,15 +61,15 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
    - Any tunable value (TTL, `max_rounds`) lives in a plugin file or in the run state.
 8. **Implementation notes (M1).**
    - **One script per event.** Hooks that match the same event run concurrently, so a single script per event keeps the order deterministic (for example, start the run, then record `pending_verify`). Every read-modify-write of a run file holds an `flock` and writes atomically (temp file + `os.replace`).
-   - **`run_id` = the `session_id` at start.** It stays stable after an adopt, which re-keys only the file.
+   - **`run_id` stays stable after an adopt**, which re-keys only the file. Before writing, adopt archives any past run of the fork's session. Since an adopted run then exists under two sessions (the parent's `adopted` entry and the fork's), history file names carry the session. Runs from M1 (`run_id` = `session_id`) are archived under that id and count as run 0.
    - **How the lead learns its `session_id`.** Bash does not expose the session id. The start hook and the fork hook inject the exact `run_ctl … --session <id>` command through `additionalContext`.
    - **Ownership is deferred to M2** (ADR-0002). M1 keeps `owners: {}` in the state, and the Edit/Write gate only protects `.team/**`.
    - **Tunables** (`ttl_hours`, `max_rounds`) live in `plugin/hooks/config.json`.
 9. **Layout for M1:** `plugin/hooks/hooks.json`, `plugin/hooks/config.json`, `plugin/hooks/lib/run_state.py` (`guarded_run`, `start`, `update`, `end`, `adopt`, atomic writes), `plugin/hooks/lib/diff_hash.py`, `plugin/hooks/run_ctl.py`, and one script per event (see `plugin/hooks/README.md`). The gates are ported from `prototypes/teams-lab/hooks/`: `gate_handoff.py` (from `gate_task_created.py`) and `gate_task_completed.py`. `gate_ownership.py` waits for M2. Unit tests use synthetic payloads in the real format (ADR-0009, layer b).
 
 ## Hardening for M2 (known gaps)
-- **Back-to-back runs in one session share `run_id` and overwrite each other** (observed in the M1 interactive test, and again in the pattern 5 mechanics eval: a relaunched `/review` opened a new ephemeral run over the ended one). `run_id` = `session_id`, and `start` replaces the ended state file of the previous run, so that run's verdict and iterations are lost. Each run should get its own id, e.g. `<session_id>-<n>`, or the file should be archived on `end`. Any lookup keyed by `session_id` (the gates, adopt) must keep pointing at the live run.
-- **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash.
+- ~~**Back-to-back runs in one session share `run_id` and overwrite each other**~~ (observed in the M1 interactive test and in the pattern 5 mechanics eval, where a relaunched `/review` opened a new ephemeral run over the ended one). **Resolved in M2:** each run gets `<session_id>-<n>`, and `start` moves the previous run to `history/` (Decision §1). Tests: `plugin/hooks/tests/test_run_history.py`.
+- **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash. *M2 spike:* the sandbox deny blocks the Bash route. The Edit/Write route needs the gate (proposal above).
 - **OS-level deny for `.team/` (proposed real protection; spike in M2).** The Claude Code Bash sandbox can deny writes to a path inside the project, which closes the textual gap of §6. The documentation (code.claude.com/docs/en/sandboxing, /settings, /permissions, /plugins/manifest-reference, /workflows, read 2026-12-01) says:
   - **The setting.** `sandbox.filesystem.denyWrite` blocks sandboxed commands from writing to specific paths. Writes inside the working directory are otherwise allowed. In project settings, relative paths resolve to the project root.
   - **Edit deny rules are not enough.** Permission rules such as `Edit(.team/**)` do not cover "a Python or Node script that opens files itself". Only the sandbox enforces at the OS level.
@@ -87,6 +88,22 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
   5. Check whether `excludedCommands` can reopen the path.
 
   If the spike holds, `on_run_entry.py` reads the effective project settings at start. It warns, or refuses in a strict mode, when the deny is missing. The `build-verify` skill documents the settings snippet.
+
+  **Spike result (M2, v2.1.334, `docs/research/m2-sandbox-spike.md`): it holds for Bash.**
+  - The four bypasses, `mkdir`/`rm`/`mv` of `.team` and writes to `.claude/settings{,.local}.json` (Python included) all failed with EPERM, for the lead, an in-process teammate, a workflow agent and a worktree agent writing absolute paths. Hooks kept writing `.team/`. `".team"` and `".team/**"` behave the same.
+  - Three limits:
+    - **Any `excludedCommands` entry reopens every path.** In the spike it overwrote `.claude/settings.json` and turned the sandbox off.
+    - **The sandbox does not cover Edit/Write.** Those calls only went through permissions (prompted) and the plugin gate.
+    - **The auto-mode classifier blocked a probe once and allowed a worse one later**, so it is not a control.
+  - Not tested: split-pane teammates, `./.team`, `denyRead`.
+  - **Implemented in M2 (approved 2026-12-01):**
+    - The sandbox becomes the primary defence of `.team/` and `.claude/settings*.json` against Bash. The textual check stays as a secondary one. The Edit/Write gate also blocks `.claude/settings*.json` during a run.
+    - `on_run_entry.py` checks the effective settings at start: sandbox on, unsandboxed retries off, the deny covering `.team` and both settings files, no `excludedCommands`. It warns by default and refuses in a `strict` mode set in `config.json`.
+    - Control paths written inside a lane's worktree reject that lane instead of being dropped silently.
+    - `project_root()` never resolves to a linked worktree.
+  - **Coverage forms.** Only the forms the spike tested count: `".team"` or `".team/**"`, and the exact paths `.claude/settings.json` and `.claude/settings.local.json`, in the project or local settings. `"./.team"`, absolute paths, other globs and user-scope entries are reported as not covering. This is a known limitation, not a finding that they fail.
+  - **Mode.** `"sandbox_check": "warn"` by default in `plugin/hooks/config.json`, so evals and existing users are not blocked. The warning is a `systemMessage` for the user, never `additionalContext`, so it does not steer the agent. With `"strict"`, an unprotected run does not start. Each run records `sandbox: {ok, missing, mode}`.
+  - **The auto-mode classifier is not a control.** In the spike it blocked a teammate's probe as "Undermining Oversight", then allowed the `excludedCommands` probe that rewrote the settings. Nothing in this plugin relies on it.
 - **The journal check does not bind the diff.** `TaskCompleted` confirms that the stored PASS is the latest verifier result in the workflow journal (ADR-0001), which is outside the project tree. A Bash-forged PASS with no verifier run behind it fails. Two gaps remain:
   - The journal does not record the diff, so an agent that edits after a real PASS and also forges `diff_sha` in `.team/` still passes.
   - Without the sandbox, `~/.claude/projects/` is writable too.
@@ -115,4 +132,4 @@ This ADR is the enforcement layer itself. What agents can write: their own files
 - Ordinary sessions pay only a file-existence check per hook call.
 - A run that starts without the plugin's skill/workflow (e.g. a hand-built team) has no gates. That is by design: patterns are opt-in.
 - In fallback mode (no agent teams), `agent_type` is a subagent type, not a lane name, so ownership needs the workflow form decided in M2 (ADR-0002).
-- Two runs in the same session are not supported; `run_ctl start` refuses while one is active.
+- Consecutive runs in one session are supported, each with its own `run_id` and a history entry. Two **simultaneous** runs in one session are not: `start` refuses while one is active.

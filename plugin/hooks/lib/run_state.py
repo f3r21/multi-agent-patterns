@@ -1,12 +1,15 @@
 """Run state for pattern runs (ADR-0008).
 
-A run is keyed by session_id and lives in <root>/.team/runs/<session_id>.json. Only hooks and
-run_ctl.py write it. Every gate starts with guarded_run(payload): no active run -> the gate
+A session's current run lives in <root>/.team/runs/<session_id>.json, so every gate looks it up by
+session_id. Each run has its own run_id (<session_id>-<n>). When a session starts a new run, the
+previous, no longer live run is moved to <root>/.team/runs/history/<run_id>@<session_id>.json, so
+consecutive runs never overwrite each other. Only hooks and run_ctl.py write these files. Every gate starts with guarded_run(payload): no active run -> the gate
 exits 0 (ordinary work is never blocked); unreadable state inside a run -> exit 2."""
 import contextlib
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -15,7 +18,9 @@ HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_CTL = os.path.join(HOOKS_DIR, "run_ctl.py")
 # Workflows that open an ephemeral run when launched outside a pattern run. Each one keeps its
 # launch in pending_<name>, and the run ends once no pending_* is left.
-EPHEMERAL = ("verify", "review")
+EPHEMERAL = ("verify", "review", "lanes")
+# Of those, the ones whose agents work in worktrees and whose result a hook applies (ADR-0002).
+WORKTREE_WORKFLOWS = ("lanes",)
 
 
 class StateError(Exception):
@@ -28,7 +33,31 @@ def config():
 
 
 def project_root(payload=None):
-    return os.environ.get("CLAUDE_PROJECT_DIR") or (payload or {}).get("cwd") or os.getcwd()
+    """The project's main checkout. Never a linked git worktree: an agent working in one could plant a
+    .team/ of its own there, and that must never be read as run state."""
+    return main_checkout(os.environ.get("CLAUDE_PROJECT_DIR") or (payload or {}).get("cwd") or os.getcwd())
+
+
+def main_checkout(path):
+    """path itself, unless it lies inside a linked git worktree: then the main checkout's root. Cheap for
+    ordinary repos: git runs only when the nearest .git is a file (worktrees and submodules)."""
+    probe = os.path.abspath(path)
+    while True:
+        dot_git = os.path.join(probe, ".git")
+        if os.path.isdir(dot_git):
+            return path
+        if os.path.isfile(dot_git):
+            break
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return path
+        probe = parent
+    res = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+                         cwd=probe, capture_output=True, text=True)
+    lines = res.stdout.split()
+    if res.returncode != 0 or len(lines) != 2 or lines[0] == lines[1]:
+        return path  # a submodule, or not a repository after all
+    return os.path.dirname(lines[1])
 
 
 def runs_dir(root):
@@ -39,13 +68,27 @@ def run_path(root, sid):
     return os.path.join(runs_dir(root), "{}.json".format(sid))
 
 
+def history_dir(root):
+    return os.path.join(runs_dir(root), "history")
+
+
+def history_path(root, run_id, sid):
+    # An adopted run keeps its run_id under two sessions (the parent's entry and the fork's), so the
+    # session is part of the name.
+    return os.path.join(history_dir(root), "{}@{}.json".format(run_id, sid))
+
+
 def block(message):
     print("Blocked: " + message, file=sys.stderr)
     sys.exit(2)
 
 
-def emit_context(event, text):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+def emit_context(event, text, system_message=None):
+    out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if text else {}
+    if system_message:
+        out["systemMessage"] = system_message  # shown to the user, not to the model
+    if out:
+        print(json.dumps(out))
 
 
 def run_ctl_command(sub, *args):
@@ -148,13 +191,50 @@ def _write(root, sid, run):
     os.replace(tmp, path)
 
 
+def _run_number(run_id, sid):
+    """n for a run_id of the form <sid>-<n>; 0 for a legacy run_id equal to the session id."""
+    if run_id == sid:
+        return 0
+    prefix, _, n = (run_id or "").rpartition("-")
+    return int(n) if prefix == sid and n.isdigit() else None
+
+
+def _next_run_id(root, sid, existing):
+    numbers = [0]
+    if existing is not None:
+        numbers.append(_run_number(existing.get("run_id"), sid))
+    d = history_dir(root)
+    if os.path.isdir(d):
+        for name in os.listdir(d):
+            run_id, at, owner = name[:-5].rpartition("@")
+            if name.endswith(".json") and at and owner == sid:
+                numbers.append(_run_number(run_id, sid))
+    return "{}-{}".format(sid, max(n for n in numbers if n is not None) + 1)
+
+
+def _archive(root, sid, run):
+    """Move a session's no longer live run to history/. A run still marked active is past its TTL."""
+    if run.get("status") == "active":
+        run = dict(run, status="expired")
+    os.makedirs(history_dir(root), exist_ok=True)
+    path = history_path(root, run.get("run_id") or sid, sid)
+    tmp = "{}.tmp.{}".format(path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(run, f, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+    os.remove(run_path(root, sid))
+
+
 def start(root, sid, pattern, cwd):
     with locked(root):
         existing = load_run(root, sid)
         if is_live(existing):
             raise StateError("a run is already active for session {} (pattern {})".format(sid, existing.get("pattern")))
+        run_id = _next_run_id(root, sid, existing)
+        if existing is not None:
+            _archive(root, sid, existing)
         run = {
-            "run_id": sid,
+            "run_id": run_id,
             "session_id": sid,
             "pattern": pattern,
             "status": "active",
@@ -188,13 +268,17 @@ def end(root, sid):
 
 
 def adopt(root, new_sid, parent_sid):
-    """Re-key the parent's live run to new_sid (a fork). The parent entry is kept as 'adopted'."""
+    """Re-key the parent's live run to new_sid (a fork), keeping its run_id. The parent entry is
+    kept as 'adopted'; a past run of the fork's session is archived first."""
     with locked(root):
         parent = load_run(root, parent_sid)
         if not is_live(parent):
             raise StateError("session {} has no active run to adopt".format(parent_sid))
-        if is_live(load_run(root, new_sid)):
+        previous = load_run(root, new_sid)
+        if is_live(previous):
             raise StateError("session {} already has an active run".format(new_sid))
+        if previous is not None:
+            _archive(root, new_sid, previous)
         run = dict(parent)
         run["session_id"] = new_sid
         run["adopted_from"] = parent_sid

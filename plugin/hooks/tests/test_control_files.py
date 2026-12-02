@@ -1,4 +1,6 @@
 """Control-file protection (ADR-0008 §6)."""
+import os
+
 from helpers import HookTestCase, rs
 
 LEAD_END = 'python3 "{}" end --session {}'
@@ -9,7 +11,7 @@ class EditWriteTest(HookTestCase):
         self.start_run()
         self.assertExit(self.run_hook("gate_control_files.py", self.payload("pretooluse_edit_team_dir")), 2)
 
-    def test_out_of_scope_teammate_edit_allowed_until_m2_ownership(self):
+    def test_teammate_without_a_registered_lane_is_not_restricted(self):
         self.start_run()
         self.assertExit(self.run_hook("gate_control_files.py", self.payload("pretooluse_edit_teammate_out_of_scope")), 0)
 
@@ -81,3 +83,27 @@ class BashKnownGapTest(HookTestCase):
             del p["agent_id"], p["agent_type"]  # the lead
             with self.subTest(command=command):
                 self.assertExit(self.run_hook("gate_control_files.py", p), 0)
+
+
+class SettingsFilesTest(HookTestCase):
+    """The sandbox covers Bash only; Edit/Write on the project settings are gated during a run (M2 spike)."""
+
+    def edit(self, rel, sid=None):
+        p = self.payload("pretooluse_edit_team_dir")
+        p["tool_input"]["file_path"] = os.path.join(self.root, rel)
+        if sid:
+            p["session_id"] = sid
+        return self.run_hook("gate_control_files.py", p)
+
+    def test_settings_files_blocked_during_a_run(self):
+        self.start_run()
+        for rel in (".claude/settings.json", ".claude/settings.local.json"):
+            with self.subTest(rel):
+                r = self.edit(rel)
+                self.assertExit(r, 2)
+                self.assertIn("End the run first", r.stderr)
+        self.assertExit(self.edit(".claude/agents/x.md"), 0)
+
+    def test_settings_files_free_outside_a_run(self):
+        self.assertExit(self.edit(".claude/settings.json", sid="00000000-0000-4000-8000-000000000002"), 0)
+
