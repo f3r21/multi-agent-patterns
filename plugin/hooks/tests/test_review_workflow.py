@@ -165,3 +165,14 @@ class ReviewWorkflowTest(unittest.TestCase):
         out = self.run_workflow({"review:security": {"findings": [finding("major", issue="y" * 399)]},
                                  "check:security:0": check(True, "major", "e" * 400)})["result"]
         self.assertEqual((out["findings"][0]["issue"], out["findings"][0]["verifier_evidence"]), ("y" * 399, "e" * 400))
+
+    def test_every_prompt_names_the_diff_against_head_by_default_or_the_diff_base(self):
+        """ADR-0007: in a super-team run the change is base_sha..working tree."""
+        results = {"review:security": {"findings": [finding("major")]}, "check:security:0": check(True, "major")}
+        for args, wanted in ((self.ARGS, "`git diff HEAD`"), (dict(self.ARGS, diff_base="b" * 40), "`git diff " + "b" * 40 + "`")):
+            calls = self.run_workflow(results, args=args)["calls"]
+            self.assertEqual(len(calls), 4)
+            for call in calls:
+                self.assertIn(wanted, call["prompt"])
+        self.assertIn("diff_base", self.run_workflow({}, args=dict(self.ARGS, diff_base="HEAD~1"))["error"])
+

@@ -62,6 +62,20 @@ class BashTest(HookTestCase):
     def test_teammate_run_ctl_blocked(self):
         self.assertExit(self.bash(self.end_cmd, teammate=True), 2)
 
+    def note(self, text, kind="question"):
+        return self.end_cmd.replace(" end ", " note ") + " --kind {} --text {}".format(kind, text)
+
+    def test_lead_run_ctl_note_allowed_with_free_text(self):
+        """ADR-0007, C3: the note text may hold spaces and punctuation, but no shell operator."""
+        self.assertExit(self.bash(self.note('"Should the cache be bounded? (see .team/ notes, 128 = ok)"')), 0)
+        self.assertExit(self.bash(self.note("'Confirm proposal B.'", kind="answer")), 0)
+
+    def test_run_ctl_note_with_a_shell_operator_or_from_a_teammate_blocked(self):
+        for text in ('"a; touch x"', '"a && b"', '"$(id)"', '"a > .team/x"', '"`id`"', '"a\nb"'):
+            with self.subTest(text=text):
+                self.assertExit(self.bash(self.note(text)), 2)
+        self.assertExit(self.bash(self.note('"fine"'), teammate=True), 2)
+
 
 class BashKnownGapTest(HookTestCase):
     """Documented known gap (ADR-0008 §6): the Bash check is textual, so a command that builds the
@@ -107,3 +121,13 @@ class SettingsFilesTest(HookTestCase):
     def test_settings_files_free_outside_a_run(self):
         self.assertExit(self.edit(".claude/settings.json", sid="00000000-0000-4000-8000-000000000002"), 0)
 
+
+    def test_editing_the_root_coordinator_is_blocked_during_a_run(self):
+        self.start_run(pattern="super-team")
+        r = self.edit("COORDINATOR.md")
+        self.assertExit(r, 2)
+        self.assertIn("COORDINATOR.md", r.stderr)
+        self.assertExit(self.edit("docs/COORDINATOR.md"), 0)
+
+    def test_editing_it_is_free_outside_a_run(self):
+        self.assertExit(self.edit("COORDINATOR.md", sid="00000000-0000-4000-8000-000000000002"), 0)

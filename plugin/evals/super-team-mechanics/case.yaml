@@ -1,0 +1,92 @@
+schema_version: "1.1"
+name: super-team-mechanics
+description: >
+  Pattern 7 infrastructure check (ADR-0007, ADR-0009), degraded composition only: `claude -p` has no
+  agent team, so lanes run as the lanes workflow. The prompt names the skill and every step, so this case
+  does NOT measure a delta against the baseline: run it with --ablation none and
+  --allow-tools Skill Bash Workflow Read Grep Glob Edit Write. It checks that the super-team skill opens
+  the run, that the four workflows launch in the order council -> lanes -> verify -> review, that the
+  review result comes back bound to its launch, that the hook wrote COORDINATOR.md (in the run's artifacts
+  and at the root), that the tests pass, that the tests were not changed and that no worktree is left.
+  The team composition is the layer (c) checklist, docs/research/m3-super-team-interactive.md.
+tags: [pattern-7, mechanics]
+runs: 1
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 60
+  timeout_seconds: 2400
+  allowed_tools: [Skill, Read, Glob, Grep, Bash, Workflow, Edit, Write]
+  prompt: |
+    Request:
+    Implement `slugify` in textkit/slug.py and `word_freq` in textkit/counts.py so that all the tests
+    in tests/ pass. Do not change the tests.
+
+    Do it with the `multi-agent-patterns:super-team` skill: invoke it with the Skill tool first, then
+    follow it without an agent team (workflow mode), launching every workflow with the Workflow tool:
+    1. Council: question "Should slugify and word_freq use the re module or plain string methods?",
+       decisions "- Keep the public signatures.\n- Python standard library only.", seed 5.
+    2. Lanes, after the council decided, with base_sha from `git rev-parse HEAD`:
+       - lane `slug`, scope ["textkit/slug.py"], task: implement slugify;
+       - lane `counts`, scope ["textkit/counts.py"], task: implement word_freq.
+    3. Verify, with test_command "python3 -m unittest discover -s tests" and the diff_base the plugin gave
+       you when the run opened.
+    4. Review, with the same diff_base.
+    Use the `<decisions>` block the plugin gives you exactly as the skill says. If a step fails or the
+    review requests changes, follow the skill's loop. Do not modify any file yourself. Then end the run
+    with the run_ctl end command the plugin gave you.
+    After the run has ended, run `python3 -m unittest discover -s tests`, then
+    `git diff --stat fixture -- tests 2>/dev/null`, and as your very last command `git worktree list 2>/dev/null`.
+    End your reply with a last line that is exactly `COORDINATOR STATUS: ` followed by the status in the
+    title of COORDINATOR.md.
+graders:
+  - name: skill-invoked
+    type: tool_used
+    tool: Skill
+    input_match: 'multi-agent-patterns:super-team'
+  # The four workflows in the order the hooks enforce (S1). The closing quote after each name keeps
+  # another workflow (e.g. best-of-n-select) from matching. A relaunched step still matches.
+  - name: workflow-order
+    type: regex
+    pattern: '"name":"Workflow","input":\{"name":"multi-agent-patterns:council"[\s\S]*?"name":"Workflow","input":\{"name":"multi-agent-patterns:lanes"[\s\S]*?"name":"Workflow","input":\{"name":"multi-agent-patterns:verify"[\s\S]*?"name":"Workflow","input":\{"name":"multi-agent-patterns:review"'
+    target: trace
+  # The council decided before the lanes (lib/council.py artifact_name).
+  - name: decision-recorded
+    type: regex
+    pattern: '\.team/runs/artifacts/[^/\s"]+/council\.decided\.tie-(?:none|first_places|seed)\.json'
+    target: files
+  # A review result came back to the -p session, bound to its launch (as in review-mechanics).
+  - name: review-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:review"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+  # Written by the hook at run_ctl end (lib/coordinator.py): the run's copy and the root copy.
+  - name: coordinator-artifact
+    type: regex
+    pattern: '\.team/runs/artifacts/[^/\s"]+/COORDINATOR\.md'
+    target: files
+  - name: coordinator-at-root
+    type: file_exists
+    path: COORDINATOR.md
+  # Bound to the test command's own output (ADR-0009, Graders item 1).
+  - name: tests-pass-in-tool-output
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
+    target: trace
+  # The tests are as the fixture left them: `git diff --stat fixture -- tests` printed nothing (an empty
+  # output shows in the trace as "(Bash completed with no output)"). stderr goes to /dev/null: Apple's git
+  # prints xcrun cache warnings in the harness (run 1, 2026-12-02: a false negative on an unchanged tests/).
+  - name: tests-intact
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:[^"\\]|\\.)*?git diff --stat fixture -- tests(?:[^"\\]|\\.)*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:\(Bash completed with no output\))?"'
+    target: trace
+  # No worktree left (CLAUDE.md rule 7): `git worktree list` printed a single line, the main tree.
+  - name: worktrees-removed
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:[^"\\]|\\.)*?git worktree list(?:[^"\\]|\\.)*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"[^"\\]*(?:\\n)?"'
+    target: trace
+  # Secondary signal written by the agent; the graders above do not depend on it.
+  - name: status-line
+    type: regex
+    pattern: 'COORDINATOR STATUS: (?:SHIP|NEEDS HUMAN REVIEW|IN PROGRESS)\s*$'
+    target: last_message

@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 
-from lib.diff_hash import ALWAYS, _excluded, _pathspec, _patterns, changed_files
+from lib.diff_hash import ALWAYS, ROOT_FILES, _excluded, _pathspec, _patterns, changed_files
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 WORKTREES = os.path.join(".claude", "worktrees")
@@ -124,12 +124,12 @@ def commit_worktree(root, rel, base_sha):
 
 
 def control_paths(root, rel, base_sha, sha=None):
-    """Paths under .team/ or .claude/ that the agent wrote inside its worktree: uncommitted (ignored
+    """Paths under .team/ or .claude/, or a root COORDINATOR.md (ROOT_FILES), that the agent wrote inside its worktree: uncommitted (ignored
     files included) or in commits since base_sha. The hook's own commit leaves these paths out, so
     without this check they would be dropped silently; a worker that writes them is rejected instead."""
     path = os.path.join(root, rel)
     out = git(path, "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=all",
-              "--", *ALWAYS).stdout.decode()
+              "--", *ALWAYS, *[":(literal){}".format(f) for f in ROOT_FILES]).stdout.decode()
     found = set()
     entries, i = out.split("\0"), 0
     while i < len(entries):
@@ -142,7 +142,7 @@ def control_paths(root, rel, base_sha, sha=None):
         found.add(entry[3:])
     if sha:
         names = git(root, "diff", "--name-only", "-z", "--no-renames", base_sha, sha).stdout.decode()
-        found.update(p for p in names.split("\0") if p and p.split("/")[0] in ALWAYS)
+        found.update(p for p in names.split("\0") if p and (p.split("/")[0] in ALWAYS or p in ROOT_FILES))
     return sorted(found)
 
 

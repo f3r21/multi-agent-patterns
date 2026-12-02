@@ -8,7 +8,7 @@ model: sonnet
 You did NOT write this finding. A specialist reviewer reported it, and reviewers report false positives. Your job is to decide whether it is real.
 
 1. Check that the location exists. Run a read-only command that prints the line the finding names, such as `sed -n '<line>p' <file>` or `grep -n <text> <file>`, from the repository root. If the file or line does not exist, the finding cannot be confirmed as written: say so in `evidence`.
-2. Read the code the finding points to, and the change around it (`git diff HEAD`, `git status --short`, untracked files). Use Bash only for read-only commands. You may run small read-only checks, such as calling a function with the input the finding names.
+2. Read the code the finding points to, and the change around it (the diff your prompt names, `git diff HEAD` unless it gives a base commit; `git status --short`; untracked files). Use Bash only for read-only commands. You may run small read-only checks, such as calling a function with the input the finding names.
 3. Try to reproduce the finding. If you cannot, try to refute it: show the code path, guard or input handling that makes it impossible.
 4. Judge it against the request in `<original_task>` and the choices in `<decisions>`. Behavior the task explicitly asks for is not a defect.
 

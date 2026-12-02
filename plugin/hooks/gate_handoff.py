@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import ownership  # noqa: E402
 from lib import run_state as rs  # noqa: E402
+from lib import super_team  # noqa: E402
 
 BLOCKS = ("<original_task>", "<decisions>")
 
@@ -32,11 +33,19 @@ if missing:
     rs.block("the {} lacks {}. Every handoff in a pattern run must include the user's request verbatim "
              "inside <original_task>...</original_task> and the choices already made inside "
              "<decisions>...</decisions> (Pattern 6).".format(what, " and ".join(missing)))
+if super_team.active(run):
+    problem = super_team.handoff_problem(run, text)
+    if problem:
+        rs.block("the {}: {}".format(what, problem))
 if payload.get("hook_event_name") == "TaskCreated":
     sys.exit(0)
 name, scope = tool_input.get("name"), ownership.parse_scope(text)
 if not name or scope is None:
     sys.exit(0)
+if super_team.active(run):
+    problem = super_team.lanes_problem(run, rs.config()["max_rounds"])
+    if problem:
+        rs.block("lane {!r} not spawned: {}".format(name, problem))
 if not scope or not all(ownership.valid_pattern(p) for p in scope):
     rs.block("the <lane_scope> of {!r} needs one repo-relative path or glob per line.".format(name))
 root = rs.project_root(payload)
