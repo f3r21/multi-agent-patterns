@@ -32,7 +32,7 @@ A pattern **passes v1** when it meets all four conditions below.
    - **(b) Ceiling exit.** The baseline sits at the capability ceiling after **one round of hardening**, the same rule as ADR-0009, *Ceiling exit*. The pattern then reports the secondary axes from the same runs: false positives, run-to-run consistency and USD per unit of result. Its ADR states that the pattern's value is its guarantees and its measured cost, **not** quality.
 
    Either way, a measured Δ ≤ 0 is reported as it is. A case is never re-calibrated after a WITH arm has been seen.
-4. **Trigger.** If the pattern depends on the model discovering it on its own, the discovery finding is recorded (as ADR-0009 did for Pattern 5). The quality measurement then waits for the explicit trigger of M4 (the decision-tree skill) and does not block v1. The pattern still has to meet conditions 1 and 2.
+4. **Trigger.** If the pattern depends on the model discovering it on its own, the discovery finding is recorded (as ADR-0009 did for Pattern 5). The quality measurement then waits for the explicit trigger of M4 (the recommender skill and confirmation gate, ADR-0011) and does not block v1. The pattern still has to meet conditions 1 and 2.
 
 v1 as a whole also keeps the rest of SCOPE.md §1: fleet governance (REGISTRY, CHANGELOG, FEEDBACK, usage metrics) and `COORDINATOR.md`.
 
@@ -60,4 +60,4 @@ ADR-0009, *Evidence*: the two Pattern 5 calibrations (W/OUT at 1.0), the guided 
 - A pattern can pass v1 without beating the baseline on quality. Its README entry then says so, with its cost, instead of claiming a gain.
 - Conditions 1 and 2 add work to every ADR: listing the guarantees with positive and negative tests. ADRs 0001, 0002, 0005 and 0006 still need that list before release.
 - Patterns 1 and 6 need a `mechanics` eval case, or a documented reason why hook tests cover them fully, before release.
-- Quality measurements for discovery-dependent patterns move to M4. Until then, those patterns ship on their guarantees and cost.
+- Quality measurements for discovery-dependent patterns move to M4 (ADR-0011). Until then, those patterns ship on their guarantees and cost.
