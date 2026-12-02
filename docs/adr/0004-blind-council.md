@@ -52,6 +52,13 @@ A **dynamic workflow**, `multi-agent-patterns:council`, in three phases, with a 
    - It writes the decision **from the winning proposal**. Ideas from other proposals go only into `dissent`.
 
 **Result** (clipped to stay under the notification limit):
+- `status`: one of
+  - `decided`;
+  - `too_few_proposals` (fewer than 2 seats proposed);
+  - `no_quorum` (fewer than 2 valid ballots);
+  - `no_synthesis` (a winner, but the synthesizer returned no decision).
+
+  The hook adds `rejected` (below).
 - `seed`, the proposing seats, the label → seat mapping (revealed only after voting), the ballots, `invalid_ballots`, `scores`, `winner`, `tie_break` and `redactions`;
 - the proposal titles, `decision`, `dissent` and `open_questions`.
 
@@ -111,7 +118,7 @@ M3 results: pending (`council-mechanics`, `council-quality` calibration).
 - **Residual leak: recognizing an idea by its content.** A voter may still recognize the line of thinking of its own stance in another proposal. It cannot recognize its own proposal, which is never on its ballot.
 - **Residual risk: ballots are agent output.** The hook re-counts them but cannot prove that a ballot came from the seat it is attributed to. This is the same limit as the Best of N evaluator reports (ADR-0003).
 - **Residual risk: the synthesizer's fidelity.** That the decision follows the winning proposal is asked in the prompt, not checked by code. The winner, scores and tie-break that sit next to the decision in the run state and in `COORDINATOR.md` (ADR-0007) make a drift visible to the human.
-- **A failed council leaves no decision.** `rejected` and `no_quorum` record nothing in `run.council.decision` and return no `<decisions>` block. Pattern 7's "second council" gate (S3, ADR-0007) applies only after a **decided** council. After `rejected` or `no_quorum` the lead may launch the council again, up to `max_rounds` (`plugin/hooks/config.json`) council attempts per run. To be implemented in PR 2 with the Pattern 7 gates.
+- **A failed council leaves no decision.** Every status other than `decided` (`rejected`, `no_quorum`, `too_few_proposals`, `no_synthesis`) records nothing in `run.council.decision` and return no `<decisions>` block. Pattern 7's "second council" gate (S3, ADR-0007) applies only after a **decided** council. After any of them the lead may launch the council again, up to `max_rounds` (`plugin/hooks/config.json`) council attempts per run. To be implemented in PR 2 with the Pattern 7 gates.
 - **With 3 seats, ties are frequent.** A voter ranks only 2 proposals, so `tie_break` is recorded and shown, never hidden.
 - **Agent definitions.** `council-seat` sets no model, so each call's `model` applies. Whether `opus` overrides a plugin agent's model inside a workflow is checked in the `council-mechanics` trace.
 - Does not depend on agent teams. `claude plugin eval` covers it fully (ADR-0009).
