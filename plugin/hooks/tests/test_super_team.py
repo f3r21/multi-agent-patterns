@@ -312,3 +312,13 @@ class ScopeTest(SuperTeamCase):
         self.write_journal("wf_pass")
         self.assertExit(self.run_hook("gate_task_completed.py", self.payload(
             "taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))), 0)
+
+
+class EntryTest(HookTestCase):
+    def test_the_skill_opens_a_super_team_run(self):
+        p = self.payload("pretooluse_skill_build_verify")
+        p["tool_input"]["skill"] = "multi-agent-patterns:super-team"
+        r = self.run_hook("on_run_entry.py", p)
+        self.assertExit(r, 0)
+        self.assertEqual(self.run_state()["pattern"], "super-team")
+        self.assertIn("run_ctl.py", self.context(r))
