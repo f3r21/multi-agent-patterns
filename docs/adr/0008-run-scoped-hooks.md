@@ -69,7 +69,7 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
 
 ## Hardening for M2 (known gaps)
 - ~~**Back-to-back runs in one session share `run_id` and overwrite each other**~~ (observed in the M1 interactive test and in the pattern 5 mechanics eval, where a relaunched `/review` opened a new ephemeral run over the ended one). **Resolved in M2:** each run gets `<session_id>-<n>`, and `start` moves the previous run to `history/` (Decision §1). Tests: `plugin/hooks/tests/test_run_history.py`.
-- **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash.
+- **`.claude/` is outside the diff hash.** `diff_hash` ignores `.claude/`, so editing `.claude/settings*.json` during a run could disable hooks (`disableAllHooks`, or override them) without changing the hash. M2 should block Edit/Write and Bash writes to `.claude/settings*.json` during a run, or include those files in the hash. *M2 spike:* the sandbox deny blocks the Bash route. The Edit/Write route needs the gate (proposal above).
 - **OS-level deny for `.team/` (proposed real protection; spike in M2).** The Claude Code Bash sandbox can deny writes to a path inside the project, which closes the textual gap of §6. The documentation (code.claude.com/docs/en/sandboxing, /settings, /permissions, /plugins/manifest-reference, /workflows, read 2026-12-01) says:
   - **The setting.** `sandbox.filesystem.denyWrite` blocks sandboxed commands from writing to specific paths. Writes inside the working directory are otherwise allowed. In project settings, relative paths resolve to the project root.
   - **Edit deny rules are not enough.** Permission rules such as `Edit(.team/**)` do not cover "a Python or Node script that opens files itself". Only the sandbox enforces at the OS level.
@@ -88,6 +88,19 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
   5. Check whether `excludedCommands` can reopen the path.
 
   If the spike holds, `on_run_entry.py` reads the effective project settings at start. It warns, or refuses in a strict mode, when the deny is missing. The `build-verify` skill documents the settings snippet.
+
+  **Spike result (M2, v2.1.334, `docs/research/m2-sandbox-spike.md`): it holds for Bash.**
+  - The four bypasses, `mkdir`/`rm`/`mv` of `.team` and writes to `.claude/settings{,.local}.json` (Python included) all failed with EPERM, for the lead, an in-process teammate, a workflow agent and a worktree agent writing absolute paths. Hooks kept writing `.team/`. `".team"` and `".team/**"` behave the same.
+  - Three limits:
+    - **Any `excludedCommands` entry reopens every path.** In the spike it overwrote `.claude/settings.json` and turned the sandbox off.
+    - **The sandbox does not cover Edit/Write.** Those calls only went through permissions (prompted) and the plugin gate.
+    - **The auto-mode classifier blocked a probe once and allowed a worse one later**, so it is not a control.
+  - Not tested: split-pane teammates, `./.team`, `denyRead`.
+  - **Proposed (pending approval, no production code yet):**
+    - The sandbox becomes the primary defence of `.team/` and `.claude/settings*.json` against Bash. The textual check stays as a secondary one. The Edit/Write gate also blocks `.claude/settings*.json` during a run.
+    - `on_run_entry.py` checks the effective settings at start: sandbox on, unsandboxed retries off, the deny covering `.team` and both settings files, no `excludedCommands`. It warns by default and refuses in a `strict` mode set in `config.json`.
+    - Control paths written inside a lane's worktree reject that lane instead of being dropped silently.
+    - `project_root()` never resolves to a linked worktree.
 - **The journal check does not bind the diff.** `TaskCompleted` confirms that the stored PASS is the latest verifier result in the workflow journal (ADR-0001), which is outside the project tree. A Bash-forged PASS with no verifier run behind it fails. Two gaps remain:
   - The journal does not record the diff, so an agent that edits after a real PASS and also forges `diff_sha` in `.team/` still passes.
   - Without the sandbox, `~/.claude/projects/` is writable too.
