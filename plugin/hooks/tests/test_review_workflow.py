@@ -1,7 +1,8 @@
 """plugin/workflows/review.js run under Node with stubbed workflow globals (no LLM).
 
 agent() answers from a map keyed by the call's label (a missing label returns null, like a dead
-subagent) and records every call. parallel() and pipeline() follow the documented semantics:
+subagent) and records every call. Like the real harness, it throws instead of returning a value that
+breaks the schema's length constraints (helpers.SCHEMA_STUB_JS). parallel() and pipeline() follow the documented semantics:
 a throwing thunk or stage resolves to null instead of rejecting."""
 import json
 import os
@@ -9,10 +10,10 @@ import shutil
 import subprocess
 import unittest
 
-from helpers import HOOKS
+from helpers import HOOKS, SCHEMA_STUB_JS
 
 REVIEW_JS = os.path.join(os.path.dirname(HOOKS), "workflows", "review.js")
-HARNESS = """
+HARNESS = SCHEMA_STUB_JS + """
 const body = require('fs').readFileSync(process.argv[1], 'utf8').replace('export const meta', 'const meta')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('args', 'agent', 'phase', 'log', 'parallel', 'pipeline', body)
@@ -21,7 +22,7 @@ const calls = []
 const agent = async (prompt, opts) => {
   calls.push({ prompt, label: opts.label, agentType: opts.agentType })
   const r = stub.results[opts.label]
-  return r === undefined ? null : r
+  return r === undefined ? null : harnessResult(opts.schema, r)
 }
 const parallel = thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
 const pipeline = (items, ...stages) => Promise.all(items.map(async (item, i) => {
@@ -105,6 +106,14 @@ class ReviewWorkflowTest(unittest.TestCase):
                 self.assertEqual((out["verdict"], out["unverified"]), (verdict, 1))
                 f = out["findings"][0]
                 self.assertEqual((f["status"], f["severity"], f["verifier_severity"]), ("unverified", severity, None))
+
+    def test_confirmation_with_short_evidence_stays_confirmed(self):
+        # A length constraint in CHECK_SCHEMA makes the harness throw here (run wf_45c234f9-11e);
+        # the evidence minimum is enforced in code, and only for refutations.
+        out = self.run_workflow({"review:security": {"findings": [finding("major")]},
+                                 "check:security:0": check(True, "major", "yes")})
+        self.assertEqual(out["result"]["findings"][0]["status"], "confirmed")
+        self.assertNotIn("check:security:0:retry", [c["label"] for c in out["calls"]])
 
     def test_refutation_without_evidence_is_unverified(self):
         for evidence in ("", "   ", "looks fine"):

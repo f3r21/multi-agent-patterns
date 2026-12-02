@@ -47,7 +47,10 @@ const CHECK_SCHEMA = {
   properties: {
     confirmed: { type: 'boolean' },
     severity: { type: 'string', enum: SEVERITIES },
-    evidence: { type: 'string', minLength: MIN_EVIDENCE_CHARS },
+    // No minLength: the harness enforces schema constraints itself and throws after 5 retries, which
+    // would turn a short confirmation into an unverified finding. classify() requires
+    // MIN_EVIDENCE_CHARS only where it matters, for a refutation (run wf_45c234f9-11e).
+    evidence: { type: 'string' },
   },
   required: ['confirmed', 'severity', 'evidence'],
 }
