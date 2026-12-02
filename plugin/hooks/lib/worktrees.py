@@ -7,6 +7,8 @@ The hook, not the agents, owns every git write:
 - At the notification the hook commits each worktree (minus generated artifacts), checks and applies
   the commits, and removes exactly the worktrees it created.
 Claude Code's own `isolation: worktree` is not used: the plugin eval harness disables it."""
+import fnmatch
+import hashlib
 import os
 import re
 import shutil
@@ -70,20 +72,36 @@ def remove(root, paths):
     return removed
 
 
+def exists_problem(root, rel):
+    if os.path.exists(os.path.join(root, rel)):
+        return ("{} already exists: a run with this base_sha is still open or crashed. Finish it or "
+                "end it with run_ctl end; for a crashed run, remove it with "
+                "`git worktree remove --force {}`".format(rel, rel))
+    return None
+
+
+def add(root, rel, sha):
+    """None, or the reason a detached worktree at sha could not be created at rel (an existing path
+    is refused). On failure nothing is left at rel."""
+    problem = exists_problem(root, rel)
+    if problem:
+        return problem
+    res = git(root, "worktree", "add", "--detach", rel, sha)
+    if res.returncode != 0:
+        remove(root, [rel])
+        return "could not create the worktree {}: {}".format(rel, res.stderr.decode().strip()[:300])
+    return None
+
+
 def create(root, base_sha, names):
     """({name: path}, problem). Creates one detached worktree per name; all or nothing."""
     created = {}
     for name in names:
         rel = worktree_path(base_sha, name)
-        if os.path.exists(os.path.join(root, rel)):
-            remove(root, created.values())
-            return None, ("{} already exists: a run with this base_sha is still open or crashed. Finish it or "
-                          "end it with run_ctl end; for a crashed run, remove it with "
-                          "`git worktree remove --force {}`".format(rel, rel))
-        res = git(root, "worktree", "add", "--detach", rel, base_sha)
-        if res.returncode != 0:
-            remove(root, list(created.values()) + [rel])
-            return None, "could not create the worktree {}: {}".format(rel, res.stderr.decode().strip()[:300])
+        problem = add(root, rel, base_sha)
+        if problem:
+            remove(root, list(created.values()))
+            return None, problem
         created[name] = rel
     return created, None
 
@@ -175,3 +193,71 @@ def pending_worktrees(run, kinds):
     for kind in kinds:
         paths += list(((run or {}).get("pending_" + kind) or {}).get("worktrees", {}).values())
     return paths
+
+
+def _generated(path):
+    """True for a generated artifact (hash_exclude). Unlike _excluded, .team/ and .claude/ count as
+    real changes: evaluation copies and case files must stay exactly as the hook made them."""
+    dirs, files = _patterns()
+    dirs = [d for d in dirs if d not in ALWAYS]
+    parts = path.rstrip("/").split("/")
+    return any(p in dirs for p in parts[:-1]) or parts[-1] in dirs or any(fnmatch.fnmatch(parts[-1], f) for f in files)
+
+
+def copy_problem(root, rel, sha):
+    """None if the worktree at rel is still exactly commit sha: HEAD unchanged and no tracked, untracked
+    or ignored change except generated artifacts (hash_exclude). Otherwise the reason."""
+    path = os.path.join(root, rel)
+    if not os.path.isdir(path):
+        return "{} is missing".format(rel)
+    current = head(path)
+    if current != sha:
+        return "{} HEAD is {}, not {}".format(rel, (current or "none")[:12], sha[:12])
+    out = git(path, "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=all").stdout.decode()
+    changed, entries, i = [], out.split("\0"), 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":
+            i += 1
+        if not _generated(entry[3:]):
+            changed.append(entry[3:])
+    if changed:
+        return "{} was modified: {}".format(rel, ", ".join(sorted(changed)[:10]))
+    return None
+
+
+def dir_hash(root, rel):
+    """sha256 over the relative paths and bytes of the files below rel, without generated artifacts.
+    Symlinks are hashed by their target, never followed."""
+    base = os.path.join(root, rel)
+    h = hashlib.sha256()
+    found = []
+    for d, subdirs, files in os.walk(base):
+        subdirs.sort()
+        for name in files + [s for s in subdirs if os.path.islink(os.path.join(d, s))]:
+            found.append(os.path.relpath(os.path.join(d, name), base).replace(os.sep, "/"))
+    for name in sorted(set(found)):
+        if _generated(name):
+            continue
+        full = os.path.join(base, name)
+        h.update(name.encode() + b"\0")
+        if os.path.islink(full):
+            h.update(b"link:" + os.readlink(full).encode())
+        else:
+            with open(full, "rb") as f:
+                h.update(f.read())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def lines_changed(root, base_sha, sha):
+    """Added plus deleted lines of base..sha, without generated artifacts (a binary file counts 1)."""
+    out = git(root, "diff", "--numstat", "--no-renames", base_sha, sha, "--", ".", *_pathspec(*_patterns())).stdout.decode()
+    total = 0
+    for line in out.splitlines():
+        added, deleted = line.split("\t")[:2]
+        total += (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 1
+    return total

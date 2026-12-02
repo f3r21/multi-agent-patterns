@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Start a pattern run (ADR-0008 §2) and capture the diff hash before /verify or /review runs
 (ADR-0001, ADR-0005). Before /lanes runs, validate its lanes and base, create one worktree per
-lane at the path the workflow computes, and record the owners and the worktrees (ADR-0002).
+lane at the path the workflow computes, and record the owners and the worktrees (ADR-0002). Before
+/best-of-n runs, validate its args and create one worktree per live candidate; before
+/best-of-n-select runs, refuse args that differ from the hook's record (ADR-0003, lib/best_of_n.py).
 
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
@@ -12,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
+from lib import best_of_n as bon  # noqa: E402
 from lib import lanes  # noqa: E402
 from lib import sandbox_check  # noqa: E402
 from lib import worktrees as wt  # noqa: E402
@@ -47,6 +50,7 @@ root, sid = rs.project_root(payload), payload.get("session_id")
 run = rs.guarded_run(payload)
 notes = []
 owners = None
+pending = None
 sandbox, warning = None, None
 if run is None:
     # Is the sandbox protecting this run's control files? (ADR-0008, M2 sandbox spike.) The warning
@@ -59,14 +63,30 @@ if run is None:
         warning = sandbox_check.message(sandbox, mode)
 if short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
     args = workflow_args(payload.get("tool_input") or {})
-    owners, problem = lanes.launch_problem(root, args)
-    if problem:
-        rs.block("{} not launched: {}".format(short, problem))
-    # A previous launch in this run that never reported leaves its worktrees behind: remove them.
-    wt.remove(root, wt.pending_worktrees(run, rs.WORKTREE_WORKFLOWS))
-    trees, problem = wt.create(root, args["base_sha"], list(owners))
-    if problem:
-        rs.block("{} not launched: {}".format(short, problem))
+    if short == bon.SEL:
+        problem = bon.select_problem(run, args)
+        if problem:
+            rs.block("{} not launched: {}".format(short, problem))
+        pending = dict(run["pending_" + bon.SEL], tool_use_id=payload.get("tool_use_id"))
+    else:
+        if short == bon.GEN:
+            plan, problem = bon.launch_problem(root, args)
+            names = list(plan["live"]) if plan else []
+        else:
+            owners, problem = lanes.launch_problem(root, args)
+            names = list(owners or [])
+        if problem:
+            rs.block("{} not launched: {}".format(short, problem))
+        # A previous launch in this run that never reported leaves its worktrees behind: remove them.
+        wt.remove(root, wt.pending_worktrees(run, rs.WORKTREE_WORKFLOWS))
+        problem = bon.paths_problem(root, args["base_sha"]) if short == bon.GEN else None
+        trees, problem = (None, problem) if problem else wt.create(root, args["base_sha"], names)
+        if problem:
+            rs.block("{} not launched: {}".format(short, problem))
+        if short == bon.GEN:
+            pending = bon.generate_pending(payload.get("tool_use_id"), args, plan, trees)
+        else:
+            pending = {"tool_use_id": payload.get("tool_use_id"), "base_sha": args["base_sha"], "worktrees": trees}
 try:
     if run is None:
         started = rs.start(root, sid, short, payload.get("cwd"))
@@ -79,16 +99,18 @@ try:
     elif run.get("pattern") in rs.EPHEMERAL and short not in rs.EPHEMERAL:
         # A real pattern takes over an ephemeral verify/review run.
         rs.update(root, sid, lambda r: r.update(pattern=short))
-    if owners is not None:
-        pending = {"tool_use_id": payload.get("tool_use_id"), "base_sha": args["base_sha"], "worktrees": trees}
+    if short == bon.GEN and pending is not None:
+        # A new generate launch replaces a Best of N that never reached its select result.
+        rs.update(root, sid, lambda r: bon.abandon(r).update({"pending_" + short: pending}))
+    elif pending is not None:
         rs.update(root, sid, lambda r: r.update({"pending_" + short: pending,
-                                                 "owners": dict(r.get("owners") or {}, **owners)}))
+                                                 "owners": dict(r.get("owners") or {}, **(owners or {}))}))
     elif short in rs.EPHEMERAL and event == "PreToolUse":
         sha = diff_hash(root)
         rs.update(root, sid, lambda r: r.update({"pending_" + short: {
             "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}}))
 except rs.StateError as e:
-    if owners is not None:
+    if pending is not None and short != bon.SEL:
         wt.remove(root, list(trees.values()))
     rs.block(str(e))
 if notes or warning:
