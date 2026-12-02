@@ -2,7 +2,8 @@
 
 A pattern counts as named by its name in English or Spanish, or by its command
 multi-agent-patterns:<name>. Matching ignores case and accents, treats hyphens, spaces and '+' alike,
-and needs word boundaries. A bare verb ("review", "verify", "consejo") names nothing."""
+and needs word boundaries. "council" and "lanes" are pattern names; a bare verb or word ("review",
+"verify", "consejo") names nothing."""
 import re
 import unicodedata
 
@@ -21,11 +22,11 @@ GATED = {
 NO_RUN = ("multi-agent-patterns", "fleet")
 
 ALIASES = {
-    "council": ["council", "blind council", "council of models", "consejo ciego"],
+    "council": ["council", "blind council", "council of models", "consejo ciego", "consejo de modelos"],
     "review": ["specialist review", "specialist reviews", "specialist reviewers",
                "revisión de especialistas", "revisores especialistas"],
     "verify": ["build-verify", "builder + verifier", "fresh verifier", "verificador fresco"],
-    "lanes": ["parallel lanes", "carriles paralelos"],
+    "lanes": ["lanes", "parallel lanes", "carriles paralelos"],
     "best-of-n": ["best of n", "mejor de n"],
     "super-team": ["super team", "súper equipo"],
 }

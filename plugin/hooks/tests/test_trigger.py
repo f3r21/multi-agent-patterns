@@ -10,14 +10,16 @@ class NamedPatternsTest(HookTestCase):
 
     POSITIVE = {
         "council": ["Run a blind council on the index format", "use the Council of Models",
-                    "hazlo con un consejo ciego", "/multi-agent-patterns:council", "run the council"],
+                    "hazlo con un consejo ciego", "/multi-agent-patterns:council", "run the council",
+                    "decídelo con un consejo de modelos"],
         "review": ["run the specialist reviewers", "a specialist review of my diff",
                    "Revisa el cambio con la revisión de especialistas", "multi-agent-patterns:review"],
         "verify": ["use build-verify", "Builder + Verifier please", "builder-verifier on this fix",
                    "with a fresh verifier", "con un verificador fresco", "/multi-agent-patterns:verify",
                    "multi-agent-patterns:build-verify"],
         "lanes": ["use parallel lanes", "Parallel-Lanes for this", "en carriles paralelos",
-                  "multi-agent-patterns:lanes", "multi-agent-patterns:parallel-lanes"],
+                  "multi-agent-patterns:lanes", "multi-agent-patterns:parallel-lanes",
+                  "split it into lanes"],
         "best-of-n": ["try best of N", "best-of-n it", "el mejor de n", "multi-agent-patterns:best-of-n",
                       "multi-agent-patterns:best-of-n-pattern", "multi-agent-patterns:best-of-n-select"],
         "super-team": ["use the super team loop", "super-team this", "usa el súper equipo",
@@ -25,7 +27,7 @@ class NamedPatternsTest(HookTestCase):
     }
 
     NEGATIVE = ["review these changes", "revisa esto", "verify the fix", "verifica el cambio",
-                "split it into lanes", "dame un consejo", "the councilor of the city", "the best of the lot",
+                "dame un consejo", "review", "verify", "consejo", "a consejo de ministros", "the councilor of the city", "the best of the lot",
                 "a super teammate", "verifier", ""]
 
     def test_each_alias_names_exactly_its_pattern(self):
@@ -36,6 +38,14 @@ class NamedPatternsTest(HookTestCase):
     def test_bare_verbs_and_lookalikes_name_nothing(self):
         for prompt in self.NEGATIVE:
             self.assertEqual(trigger.named_patterns(prompt), set(), prompt)
+
+    def test_bare_lanes_is_a_pattern_name(self):
+        self.assertEqual(trigger.named_patterns("do it in lanes"), {"lanes"})
+        self.assertEqual(trigger.named_patterns("hazlo con lanes"), {"lanes"})
+
+    def test_consejo_de_modelos_names_council(self):
+        self.assertEqual(trigger.named_patterns("usa el Consejo de Modelos"), {"council"})
+        self.assertEqual(trigger.named_patterns("dame un consejo"), set())
 
     def test_two_patterns_in_one_prompt(self):
         self.assertEqual(trigger.named_patterns("blind council, then parallel lanes"), {"council", "lanes"})
