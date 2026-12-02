@@ -31,7 +31,7 @@ A run starts only when a `multi-agent-patterns:*` skill or workflow is invoked. 
 - `lib/best_of_n.py`: the two Best of N launches and their results (ADR-0003). What is applied is the winner's commit frozen at the generate notification, never a working tree.
 - `lib/sandbox_check.py`: the run-start check of the effective sandbox settings (ADR-0008, M2 sandbox spike).
 - `project_root()` never resolves to a linked git worktree, so a `.team/` planted in one is never read as run state.
-- `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`, and `note` for a super-team run's answers and open questions). It cannot write verdicts.
+- `run_ctl.py`: the lead's CLI (`end`, `adopt`, `status`, and `note` for a super-team run's answers and open questions). In a super-team run, `status` prints first the status `COORDINATOR.md` would have now, with its reasons. It cannot write verdicts.
 - One script per event, because hooks matching the same event run concurrently.
 - No environment variables for configuration. Paths come from the payload or `CLAUDE_PROJECT_DIR`, and tunables come from `config.json`.
 

@@ -1,6 +1,7 @@
 """COORDINATOR.md (ADR-0007): facts rendered by the hooks from the run state, notes added by the lead with
 run_ctl note, and a computed status. Status and render are checked on run states built here; notes and the
 files written at run end go through run_ctl.py and on_session_end.py as subprocesses."""
+import json
 import os
 import subprocess
 import sys
@@ -171,6 +172,34 @@ class NoteTest(RunCtlCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("super-team", r.stderr)
         self.assertEqual(self.note("x").returncode, 1)
+
+
+class StatusCommandTest(RunCtlCase):
+    """run_ctl status prints the status COORDINATOR.md would have now, then the run state (M3 layer (c) run)."""
+
+    def status_lines(self):
+        r = self.run_ctl("status", "--session", S1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split("\n")
+
+    def test_a_super_team_run_prints_the_computed_status_and_its_reasons(self):
+        self.start_run(pattern="super-team")
+        lines = self.status_lines()
+        self.assertEqual(lines[0], "COORDINATOR status: IN PROGRESS")
+        self.assertIn("- no decided council", lines)
+        self.assertIn("- no verifier PASS for the current diff", lines)
+
+    def test_a_lead_question_gives_needs_human_review(self):
+        self.start_run(pattern="super-team")
+        self.assertEqual(self.note("Is 128 enough?").returncode, 0)
+        lines = self.status_lines()
+        self.assertEqual(lines[0], "COORDINATOR status: NEEDS HUMAN REVIEW")
+        self.assertIn("- 1 open question(s)", lines)
+
+    def test_other_runs_print_only_the_run_state(self):
+        self.start_run(pattern="parallel-lanes")
+        r = self.run_ctl("status", "--session", S1)
+        self.assertEqual(json.loads(r.stdout)["pattern"], "parallel-lanes")
 
 
 class WriteAtEndTest(RunCtlCase):
