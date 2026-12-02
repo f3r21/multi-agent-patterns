@@ -4,6 +4,8 @@
 lane at the path the workflow computes, and record the owners and the worktrees (ADR-0002). Before
 /best-of-n runs, validate its args and create one worktree per live candidate; before
 /best-of-n-select runs, refuse args that differ from the hook's record (ADR-0003, lib/best_of_n.py).
+Before /council runs, validate its args and record its seed and seats, from which the notification
+hook re-derives the labels and re-counts the vote (ADR-0004, lib/council.py).
 
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
@@ -15,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
 from lib import best_of_n as bon  # noqa: E402
+from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
 from lib import sandbox_check  # noqa: E402
 from lib import worktrees as wt  # noqa: E402
@@ -61,7 +64,12 @@ if run is None:
         if mode == "strict":
             rs.block(sandbox_check.message(sandbox, mode))
         warning = sandbox_check.message(sandbox, mode)
-if short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
+if short == council.NAME and payload.get("tool_name") == "Workflow":
+    launched, problem = council.launch_problem(workflow_args(payload.get("tool_input") or {}))
+    if problem:
+        rs.block("council not launched: {}".format(problem))
+    pending = dict(launched, tool_use_id=payload.get("tool_use_id"))
+elif short in rs.WORKTREE_WORKFLOWS and payload.get("tool_name") == "Workflow":
     args = workflow_args(payload.get("tool_input") or {})
     if short == bon.SEL:
         problem = bon.select_problem(run, args)
@@ -110,7 +118,7 @@ try:
         rs.update(root, sid, lambda r: r.update({"pending_" + short: {
             "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}}))
 except rs.StateError as e:
-    if pending is not None and short != bon.SEL:
+    if pending is not None and short not in (bon.SEL, council.NAME):
         wt.remove(root, list(trees.values()))
     rs.block(str(e))
 if notes or warning:

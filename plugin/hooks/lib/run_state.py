@@ -18,7 +18,7 @@ HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_CTL = os.path.join(HOOKS_DIR, "run_ctl.py")
 # Workflows that open an ephemeral run when launched outside a pattern run. Each one keeps its
 # launch in pending_<name>, and the run ends once no pending_* is left.
-EPHEMERAL = ("verify", "review", "lanes", "best-of-n", "best-of-n-select")
+EPHEMERAL = ("verify", "review", "lanes", "best-of-n", "best-of-n-select", "council")
 # Of those, the ones whose agents work in worktrees and whose result a hook applies (ADR-0002, ADR-0003).
 WORKTREE_WORKFLOWS = ("lanes", "best-of-n", "best-of-n-select")
 

@@ -72,9 +72,10 @@ Full proposals stay in the workflow record.
   - It re-validates every ballot with the same rules.
   - It recomputes the Borda scores, the winner and `tie_break`.
 
-  If they match the reported ones, it records `run.council = {status: decided, winner, scores, tie_break, invalid_ballots, decision, dissent, open_questions, original_task}`.
+  If they match the reported ones, it records `run.council = {status: decided, winner, mapping, scores, first_places, tie_break, invalid_ballots, decision, dissent, open_questions, original_task, question, decisions_block}`.
+  - When `tie_break` is `seed`, the hook appends an open question: "Council tied on Borda and first places; winner chosen by seed. Confirm or pick another proposal."
   - It writes the artifact `.team/runs/artifacts/<run_id>/council.decided.tie-<none|first_places|seed>.json`. The name says the outcome, so a `files` grader can read it (as in ADR-0003).
-  - It also builds the exact `<decisions>…</decisions>` block: the previous `decisions` plus the council's decision. It stores the block as `run.council.decisions_block` and returns it in `additionalContext`, so the lead copies it instead of retyping it. Pattern 7 then requires that block verbatim in every later handoff (ADR-0007).
+  - It also builds the exact `<decisions>…</decisions>` block: the previous `decisions` (if any), then a line `Council decision (proposal <label>):` and the decision text. It stores the block as `run.council.decisions_block` and returns it in `additionalContext`, so the lead copies it instead of retyping it. Pattern 7 then requires that block verbatim in every later handoff (ADR-0007).
 - **On any mismatch**, a ballot that names the voter's own label, or an off-schema result: `status: rejected` with the reason, and **no decision is recorded**.
 
 Default is the light council: 3 seats, so 3 proposals + 3 ballots + 1 synthesis = 7 agent calls (SCOPE.md §2).
@@ -98,8 +99,8 @@ Each guarantee with the test that exercises it in the positive and in the negati
 | G1 | Voters are blind to authorship and judge without a stance | `test_council_workflow.py`: vote prompts carry only the task, the ballot instructions, labels and the proposal fields | A proposal that says "As Opus…" or names a stance reaches the voters as `[redacted]`. No vote prompt contains a model name, and no vote prompt contains any seat's stance text (its own included) |
 | G2 | Labels and order are seeded | The same seed gives the same labels and order (and the Python port in `lib/council.py` agrees with the JS) | Another seed gives another assignment. Two voters never see the same order when there are 3 or more proposals |
 | G3 | No seat votes for itself | `test_council_workflow.py`: each voter's ballot lists exactly the other labels | `test_council.py`: a ballot that contains the voter's own label is invalid, a reported winner that differs from the hook's re-count is `rejected`, and nothing is recorded |
-| G4 | Ties are broken deterministically and visibly | A tie at the top gives `tie_break: first_places` or `seed`, and the same winner for the same seed | A unique top score gives `tie_break: none` |
-| G5 | Only the hook records a decision, from the matching notification | A valid notification yields `run.council.status: decided`, the artifact, and the `<decisions>` block in `additionalContext` | A notification with another `tool_use_id`, status `failed`, an off-schema result or fewer than 2 valid ballots records no decision |
+| G4 | Ties are broken deterministically and visibly, and a seed tie goes to the human | A tie at the top gives `tie_break: first_places` or `seed`, and the same winner for the same seed. A seed tie adds the open question | A unique top score gives `tie_break: none`. `none` and `first_places` add no question |
+| G5 | Only the hook records a decision, from the matching notification | `test_council.py`: a valid notification yields `run.council.status: decided`, the artifact, and the `<decisions>` block in `additionalContext` | A notification with another `tool_use_id`, status `failed`, an off-schema result, a forged winner, scores or mapping, `decided` without a decision, `no_quorum`, `too_few_proposals` or `no_synthesis` records no decision |
 
 End to end: the `council-mechanics` eval (launch, notification bound to its id, `council.decided.*` artifact).
 
@@ -119,6 +120,7 @@ M3 results: pending (`council-mechanics`, `council-quality` calibration).
 - **Residual risk: ballots are agent output.** The hook re-counts them but cannot prove that a ballot came from the seat it is attributed to. This is the same limit as the Best of N evaluator reports (ADR-0003).
 - **Residual risk: the synthesizer's fidelity.** That the decision follows the winning proposal is asked in the prompt, not checked by code. The winner, scores and tie-break that sit next to the decision in the run state and in `COORDINATOR.md` (ADR-0007) make a drift visible to the human.
 - **A failed council leaves no decision.** Every status other than `decided` (`rejected`, `no_quorum`, `too_few_proposals`, `no_synthesis`) records nothing in `run.council.decision` and return no `<decisions>` block. Pattern 7's "second council" gate (S3, ADR-0007) applies only after a **decided** council. After any of them the lead may launch the council again, up to `max_rounds` (`plugin/hooks/config.json`) council attempts per run. To be implemented in PR 2 with the Pattern 7 gates.
-- **With 3 seats, ties are frequent.** A voter ranks only 2 proposals, so `tie_break` is recorded and shown, never hidden.
+- **With 3 seats, ties are frequent.** A voter ranks only 2 proposals, so `tie_break` is recorded and shown, never hidden. With 3 seats, a tie on points always comes with equal first places, so it is decided by the seed.
+- **A seed tie is not a consensus.** When `tie_break` is `seed`, the hook adds an open question for the human (*Decision*). It reaches `COORDINATOR.md` as a Question, so Pattern 7 cannot report `SHIP` on a coin flip (ADR-0007). Tests: `test_council.py`, a seed tie adds the question; `none` and `first_places` do not.
 - **Agent definitions.** `council-seat` sets no model, so each call's `model` applies. Whether `opus` overrides a plugin agent's model inside a workflow is checked in the `council-mechanics` trace.
 - Does not depend on agent teams. `claude plugin eval` covers it fully (ADR-0009).

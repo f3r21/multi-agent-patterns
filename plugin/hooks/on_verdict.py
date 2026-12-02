@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """UserPromptSubmit: persist the /verify verdict or the /review result from its <task-notification>
-(ADR-0001, ADR-0005), apply the /lanes result (ADR-0002, lib/lanes.py), or freeze and apply a
-Best of N (ADR-0003, lib/best_of_n.py).
+(ADR-0001, ADR-0005), apply the /lanes result (ADR-0002, lib/lanes.py), freeze and apply a
+Best of N (ADR-0003, lib/best_of_n.py), or re-count a council and record its decision (ADR-0004,
+lib/council.py).
 
 A result is accepted only if the notification's tool-use-id (and task-id) match pending_verify or
 pending_review, its status is completed, the <result> validates against that workflow's schema and
@@ -21,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
 from lib import best_of_n as bon  # noqa: E402
+from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
@@ -199,6 +201,20 @@ def finish(r, store):
     if r.get("pattern") in rs.EPHEMERAL and not any(r.get("pending_" + k) for k in rs.EPHEMERAL):
         r["status"] = "ended"
 
+
+if kind == council.NAME:
+    record, message = council.process(pending, status == "completed", result, status)
+    artifact = os.path.join(".team", "runs", "artifacts", run["run_id"], council.artifact_name(record))
+    os.makedirs(os.path.dirname(os.path.join(root, artifact)), exist_ok=True)
+    with open(os.path.join(root, artifact), "w") as f:
+        json.dump(record, f, indent=2, sort_keys=True)
+    record["artifact"] = artifact
+    try:
+        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(council=record)))
+    except rs.StateError as e:
+        rs.block(str(e))
+    rs.emit_context("UserPromptSubmit", message)
+    sys.exit(0)
 
 if kind in rs.WORKTREE_WORKFLOWS:
     # These hooks validate, apply and always remove the worktrees they created (ADR-0002, ADR-0003).
