@@ -150,6 +150,33 @@ teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindn
 - The WITH arm also scored 1.0 (Δ 0) and launched the council 0 times. This is the discovery finding of ADR-0009 again.
 - The baseline is at the ceiling, so one hardening round follows (ADR-0010).
 
+**`council-quality`, calibration round 1, after hardening** (2026-12-02, `--runs 1`, `results/pattern-4-calibrate-r1.json`):
+- Changes: two conflicting rules were added (a byte-identical index vs O(1) additions, with the trade-off to be stated), and one easy-to-miss rule (case-insensitive filesystem). The case still measures the quality of one design decision on `DECISION.md`.
+- W/OUT scored 1.0 again (9/9 graders, including `rules-3-4-trade-off` and `rule-8-case-insensitive-fs`) at USD 0.31.
+- WITH also scored 1.0 (Δ 0) and launched the council 0 times.
+- The case is not frozen.
+
+**Ceiling exit (ADR-0010, exit (b)).** The baseline is still at the ceiling after one hardening round, so Pattern 4 reports its secondary axes instead of quality:
+- **Cost.** One agent cost about USD 0.31–0.33 per decision (the W/OUT arm of rounds 0 and 1). A council cost about USD 0.31–0.45 per `council-mechanics` run: 7 agent calls (3 proposers, 3 voters, 1 synthesizer), plus the lead.
+- **Consistency** (the 3 kept traces of the `council-mechanics` re-run; same task, seed 5, the same 3 seats):
+  - The labels were the same in every run: A = seat 0, B = seat 1, C = seat 2. That is what the seed guarantees.
+  - The outcomes:
+
+    | Run | Winner | Borda (A/B/C) | First places (A/B/C) | `tie_break` | Invalid ballots |
+    |---|---|---|---|---|---|
+    | 1 | A (seat 0, opus/high) | 4/3/2 | 2/1/0 | none | 0 |
+    | 2 | A (seat 0) | 4/2/3 | 2/0/1 | none | 0 |
+    | 3 | C (seat 2, sonnet/medium) | 3/2/4 | 1/0/2 | none | 0 |
+
+  - Each seat proposed the same kind of design in all three runs:
+    - seat 0: one JSON index file, rewritten atomically;
+    - seat 1: no stored index;
+    - seat 2: an index derived from disk, with an optional rebuildable cache.
+  - So the winner differed in one run out of three, between two designs that are both defensible, and no vote ever needed a tie-break.
+  - This is voter variance on a close call, not a mechanical fault: the hook's recount matched in all three runs.
+- **False positives:** not applicable. The council has no reject or flag output that could be wrong.
+- **Conclusion:** until the M4 trigger (ADR-0010, condition 4), Pattern 4's value is its guarantees G1–G5, which are enforced in code and tested in positive and in negative, and its measured cost. It is **not** a measured gain in quality. On this task, a single agent produced a decision of equal grade at less cost.
+
 ## Consequences
 - **Cost:** 7 calls in the light default (one of them opus/high). Every extra seat adds one proposal and one ballot.
 - **Residual leak: recognizing an idea by its content.** A voter may still recognize the line of thinking of its own stance in another proposal. It cannot recognize its own proposal, which is never on its ballot.
