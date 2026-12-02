@@ -38,3 +38,23 @@ Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing
 ## Process
 - Milestones M0→M4 in SCOPE.md §8. Write/update the pattern's ADR before implementing it.
 - Run `claude plugin validate` before every commit. Don't commit `.team/` or worktrees.
+
+## ADR convention
+- New ADRs (0011 on) use the short domain-modeling format: `docs/adr/0000-template.md`, sequential numbering (highest existing + 1).
+- Pattern ADRs must include `## Guarantees`: each guarantee with the test or eval that exercises it in positive and in negative (ADR-0010).
+- ADR-0001–0010 keep their original long format; don't shorten or reformat them.
+- When a decision changes: write a new ADR (old approach under Considered Options), update every reference to the old one (CLAUDE.md, SCOPE.md, other ADRs, `docs/research/`, plugin code comments and tests) to the new number, then delete the old ADR. `grep -rnE 'ADR-NNNN|NNNN-' --exclude-dir=.git .` must return nothing before the delete.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (f3r21/multi-agent-patterns), via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
