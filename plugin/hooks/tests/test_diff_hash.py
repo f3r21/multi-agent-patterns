@@ -45,3 +45,19 @@ class DiffHashTest(HookTestCase):
         base = diff_hash(self.root)
         self.write("textkit/__pycache__/old.cpython-312.pyc", "v2")
         self.assertEqual(diff_hash(self.root), base)
+
+
+class CoordinatorFileTest(HookTestCase):
+    """ADR-0007, C4: the COORDINATOR.md a super-team run copies to the root is invisible to every check."""
+
+    def test_an_untracked_root_coordinator_does_not_change_the_hash_or_the_changed_files(self):
+        from lib.diff_hash import changed_files
+        base = diff_hash(self.root)
+        self.write("COORDINATOR.md", "# COORDINATOR: SHIP\n")
+        self.assertEqual(diff_hash(self.root), base)
+        self.assertEqual(changed_files(self.root), [])
+
+    def test_only_the_root_file_is_excluded(self):
+        base = diff_hash(self.root)
+        self.write("docs/COORDINATOR.md", "x\n")
+        self.assertNotEqual(diff_hash(self.root), base)

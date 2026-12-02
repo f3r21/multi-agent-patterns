@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lead-side control of a pattern run (ADR-0008): end, adopt, status.
+"""Lead-side control of a pattern run (ADR-0008): end, adopt, status, and note (ADR-0007: the lead's
+answers and open questions for COORDINATOR.md, kept only in a super-team run).
 
 It has no subcommand that writes a verdict; only the on_verdict.py hook does. The hooks inject
 the exact command, with this session's id, into the lead's context."""
@@ -11,7 +12,23 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib import best_of_n as bon  # noqa: E402
+from lib import coordinator  # noqa: E402
+from lib import super_team  # noqa: E402
+from lib.diff_hash import diff_hash  # noqa: E402
 from lib import worktrees as wt  # noqa: E402
+
+
+def write_coordinator(root, run):
+    return coordinator.write(root, run, diff_hash(root), rs.config()["max_rounds"])
+
+
+def add_note(run, kind, text):
+    if not rs.is_live(run):
+        raise rs.StateError("no active run for this session")
+    problem = coordinator.note_problem(run, kind, text)
+    if problem:
+        raise rs.StateError("note not recorded: " + problem)
+    run["notes"] = (run.get("notes") or []) + [{"kind": kind, "text": text}]
 
 
 def main(argv=None):
@@ -25,15 +42,24 @@ def main(argv=None):
     p_adopt.add_argument("--from", dest="parent", required=True)
     p_status = sub.add_parser("status", help="print this session's run state")
     p_status.add_argument("--session", required=True)
+    p_note = sub.add_parser("note", help="add an answer or an open question to this super-team run's COORDINATOR.md")
+    p_note.add_argument("--session", required=True)
+    p_note.add_argument("--kind", required=True)
+    p_note.add_argument("--text", required=True)
     args = parser.parse_args(argv)
     root = args.root or rs.project_root()
     try:
         if args.cmd == "end":
             run = rs.end(root, args.session)
             removed = wt.remove(root, wt.pending_worktrees(run, rs.WORKTREE_WORKFLOWS))
-            rs.update(root, args.session, bon.abandon)
+            run = rs.update(root, args.session, bon.abandon)
             print("Run ended for session {}.{}".format(
                 args.session, " Removed {} worktree(s) of a launch that never reported.".format(len(removed)) if removed else ""))
+            if super_team.active(run):
+                print("Wrote {}.".format(write_coordinator(root, run)))
+        elif args.cmd == "note":
+            rs.update(root, args.session, lambda r: add_note(r, args.kind, args.text))
+            print("Note recorded ({}).".format(args.kind))
         elif args.cmd == "adopt":
             run = rs.adopt(root, args.session, args.parent)
             print("Session {} adopted run {} from {}.".format(args.session, run["run_id"], args.parent))

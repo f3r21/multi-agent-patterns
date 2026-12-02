@@ -331,3 +331,19 @@ class LanesWorkflowTest(HookTestCase):
         r = self.run_hook("gate_task_completed.py", self.payload("taskcompleted_impl"))
         self.assertExit(r, 2)
         self.assertIn("Stale verdict", r.stderr)
+
+
+    def test_an_untracked_root_coordinator_does_not_block_a_launch_or_the_backstop(self):
+        self.write("COORDINATOR.md", "# COORDINATOR: SHIP\n")
+        self.assertExit(self.launch(), 0)
+        rs.update(self.root, S1, lambda r: r.update(pending_lanes=None, pattern="parallel-lanes"))
+        p = self.payload("taskcompleted_impl", task_subject="Implement counts")
+        self.assertExit(self.run_hook("gate_task_completed.py", p), 0)
+
+    def test_a_lane_that_writes_coordinator_in_its_worktree_is_invalid(self):
+        self.assertExit(self.launch(), 0)
+        self.lane_writes("lane-a", {"textkit/slug.py": "a\n", "COORDINATOR.md": "# COORDINATOR: SHIP\n"})
+        self.notify()
+        lane = self.run_state()["lanes"]["lanes"]["lane-a"]
+        self.assertEqual((lane["status"], lane["control_paths"]), ("invalid", ["COORDINATOR.md"]))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "COORDINATOR.md")))
