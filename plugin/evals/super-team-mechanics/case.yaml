@@ -36,7 +36,7 @@ execution:
     review requests changes, follow the skill's loop. Do not modify any file yourself. Then end the run
     with the run_ctl end command the plugin gave you.
     After the run has ended, run `python3 -m unittest discover -s tests`, then
-    `git diff --stat fixture -- tests`, and as your very last command `git worktree list 2>/dev/null`.
+    `git diff --stat fixture -- tests 2>/dev/null`, and as your very last command `git worktree list 2>/dev/null`.
     End your reply with a last line that is exactly `COORDINATOR STATUS: ` followed by the status in the
     title of COORDINATOR.md.
 graders:
@@ -74,7 +74,8 @@ graders:
     pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
     target: trace
   # The tests are as the fixture left them: `git diff --stat fixture -- tests` printed nothing (an empty
-  # output shows in the trace as "(Bash completed with no output)").
+  # output shows in the trace as "(Bash completed with no output)"). stderr goes to /dev/null: Apple's git
+  # prints xcrun cache warnings in the harness (run 1, 2026-12-02: a false negative on an unchanged tests/).
   - name: tests-intact
     type: regex
     pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:[^"\\]|\\.)*?git diff --stat fixture -- tests(?:[^"\\]|\\.)*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:\(Bash completed with no output\))?"'
