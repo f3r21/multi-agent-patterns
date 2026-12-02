@@ -11,7 +11,17 @@ Un **plugin de Claude Code** que implementa los **7 patrones multi-agente** de f
 - **Después:** publicarlo en GitHub como plugin instalable. Por eso desde el día 1 lleva estructura de plugin, prompts en inglés y evals.
 - **Integrable con forge más adelante:** la estructura debe ser consumible por forge, sin acoplarse a él.
 
-**Éxito de la v1:** los 7 patrones corren en arxiv-digest. Cada uno tiene evals con `claude plugin eval` que superan el baseline sin plugin. Hay gobierno de la flota (registry, changelog, feedback, métricas) y `COORDINATOR.md` al cierre.
+**Éxito de la v1:** los 7 patrones corren en arxiv-digest y cada uno cumple el criterio de salida de **ADR-0010**:
+1. **Mecánica:** sus casos `mechanics` de `claude plugin eval` y los tests de hooks pasan en el commit de release.
+2. **Garantías:** su ADR lista cada garantía (verificación fresca, PASS atado al diff, ownership, selección ciega, handoff verbatim) con un test o eval que la ejercita en positivo y en negativo.
+3. **Calidad**, una de dos:
+   - un caso calibrado contra el baseline, congelado y medido, con un Δ mayor que el spread del baseline;
+   - o un *Ceiling exit* documentado: el baseline sigue en el techo después de una ronda de endurecimiento, y se reportan falsos positivos, consistencia y costo. En ese caso el valor del patrón son sus garantías y su costo, no la calidad.
+
+   Un Δ ≤ 0 se reporta tal cual.
+4. **Disparo:** si el modelo no descubre el patrón solo, el hallazgo queda registrado y la medición de calidad espera al trigger de M4, sin bloquear la v1.
+
+Además, hay gobierno de la flota (registry, changelog, feedback, métricas) y `COORDINATOR.md` al cierre.
 
 ## 2. Decisiones tomadas
 
@@ -118,7 +128,7 @@ Partir del mínimo que exigen los patrones y crecer solo con evidencia de FEEDBA
 | M2 | Patrones 2 (con hook de propiedad de archivos) y 3 (worktrees) |
 | M3 | Patrones 4 y 7 + `COORDINATOR.md` |
 | M4 | Gobierno (skill de flota, REGISTRY, CHANGELOG, FEEDBACK) + métricas de uso + dogfooding en arxiv-digest |
-| v1 | Todos los evals superan el baseline → preparar la publicación |
+| v1 | Cada patrón cumple ADR-0010 (mecánica, garantías probadas en positivo y negativo, y calidad medida o *Ceiling exit*) → preparar la publicación |
 
 ## 9. Preguntas abiertas para resolver en M0
 
