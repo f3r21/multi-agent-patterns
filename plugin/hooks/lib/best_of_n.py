@@ -395,8 +395,9 @@ def process_select(root, run, pending, completed, result):
                     message = "Best of N: winner {} did not apply ({}). Its patch is kept.".format(winner, error)
                 else:
                     record["status"] = "applied"
-                    message = "Best of N: winner {} applied (decided by {}; scores {}).{} {}".format(
-                        winner, decided_by, json.dumps(facts["scores"], sort_keys=True),
+                    # The selection is over, so naming the source no longer unblinds anyone.
+                    message = "Best of N: winner {} ({}) applied (decided by {}; scores {}).{} {}".format(
+                        winner, record["winner_source"], decided_by, json.dumps(facts["scores"], sort_keys=True),
                         " Warning: evaluator did not discriminate." if record.get("warning") else "", VERIFY_NOTE)
     record["removed_copies"] = wt.remove(root, list(copies.values()))
     record["artifact"] = write_artifact(root, run["run_id"], record)

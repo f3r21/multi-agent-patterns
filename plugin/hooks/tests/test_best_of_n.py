@@ -286,6 +286,7 @@ class BestOfNTest(HookTestCase):
         self.assertEqual(len(self.worktrees()), 1)
         self.assertFalse(os.path.exists(self.path("cases")))
         self.assertIn("multi-agent-patterns:verify", self.context(r))
+        self.assertIn("({}) applied".format("ref:cand-good"), self.context(r))
 
     def test_any_modified_copy_or_case_voids_the_selection(self):
         def tracked(args):

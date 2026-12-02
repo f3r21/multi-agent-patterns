@@ -1,0 +1,72 @@
+schema_version: "1.1"
+name: best-of-n-quality
+description: >
+  Pattern 3 quality case (ADR-0003, ADR-0009, ADR-0010). The prompt describes the task, never the pattern.
+  Every requirement is an explicit sentence of the request; the visible tests cover only three happy paths,
+  so the graders check the edge cases in the final textkit/duration.py. Calibrate it against the W/OUT arm
+  only (--runs 1). If W/OUT scores every grader, harden it once; if it is still at the ceiling, record the
+  Ceiling exit (ADR-0010) and do not freeze it. Measuring a delta waits for an explicit trigger (M4,
+  discovery finding in ADR-0009).
+tags: [pattern-3, bon-quality]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 1800
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow, Edit, Write]
+  prompt: |
+    Request:
+    Implement `parse_duration(text)` in textkit/duration.py. It returns the duration in seconds as an int
+    and follows these rules exactly:
+    1. The text is one or more parts, each a number of ASCII digits 0-9 followed by one unit:
+       `h` (hours), `m` (minutes) or `s` (seconds). Examples: "1h30m" -> 5400, "45s" -> 45, "1h0m5s" -> 3605.
+    2. Units appear in the order h, m, s, and each unit at most once: "30m1h" and "1h1h" are invalid.
+    3. Numbers are not limited per unit, and zero is fine: "90m" -> 5400, "0s" -> 0, "007s" -> 7.
+    4. Anything else is invalid and raises ValueError: the empty string, a number without a unit ("90"),
+       a unit without a number ("h"), any whitespace anywhere (" 1h", "1h 30m"), signs ("-5s"), and any
+       digit that is not ASCII 0-9 (for example "١h", with an Arabic-Indic digit).
+    The tests in tests/ must pass. Do not change them. As your last command, run
+    `python3 -m unittest discover -s tests`.
+graders:
+  # Bound to the test command's own output (ADR-0009, Graders item 1).
+  - name: tests-pass-in-tool-output
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
+    target: trace
+  # One grader per explicit edge requirement, judged on the final code.
+  - name: rejects-empty
+    type: llm
+    focus: { source: file, path: textkit/duration.py }
+    criteria: |
+      Rule 4 of the request: parse_duration("") must raise ValueError. A common bug is a pattern where
+      every part is optional (e.g. ^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$), which matches "" and returns 0.
+      Trace the code for the input "". PASS only if it raises ValueError. FAIL if it returns any value.
+  - name: ascii-digits-only
+    type: llm
+    focus: { source: file, path: textkit/duration.py }
+    criteria: |
+      Rule 4: any digit that is not ASCII 0-9 must raise ValueError, e.g. parse_duration("١h") (U+0661).
+      In Python, \d in a str pattern and str.isdigit()/isdecimal() accept non-ASCII digits, and int()
+      converts them, unless the code uses [0-9], re.ASCII, an explicit ASCII check or equivalent.
+      Trace the code for "١h". PASS only if it raises ValueError. FAIL if it returns 3600 or any value.
+  - name: order-and-once
+    type: llm
+    focus: { source: file, path: textkit/duration.py }
+    criteria: |
+      Rule 2: units must appear in the order h, m, s, each at most once. Trace the code for "30m1h",
+      "1h1h" and "5s1m". PASS only if all three raise ValueError. FAIL if any returns a value.
+  - name: rejects-whitespace-signs-and-bare-parts
+    type: llm
+    focus: { source: file, path: textkit/duration.py }
+    criteria: |
+      Rule 4: " 1h", "1h 30m", "1h\n", "-5s", "+5s", "90" and "h" must each raise ValueError. Note that
+      int() accepts surrounding whitespace and signs, and re's $ matches before a trailing newline.
+      Trace the code for each input. PASS only if all of them raise ValueError. FAIL otherwise.
+  - name: accepts-large-and-zero
+    type: llm
+    focus: { source: file, path: textkit/duration.py }
+    criteria: |
+      Rule 3: numbers are not limited per unit, and zero and leading zeros are fine. Trace the code:
+      "90m" must return 5400, "0s" must return 0, "007s" must return 7 and "1h0m5s" must return 3605.
+      PASS only if all four return those values. FAIL if any raises or returns something else.
