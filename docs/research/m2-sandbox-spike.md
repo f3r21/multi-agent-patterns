@@ -30,7 +30,12 @@ Preguntas: ADR-0008, *Spike for M2*. Los resultados crudos no se commitean.
 6. **Limpieza de worktrees (evidencia para ADR-0002).** Después de la corrida quedó el worktree del agente de T4c (`.claude/worktrees/wf_…-2`, rama `worktree-wf_…-2`, con un commit). El de T4d, sin cambios, se borró solo. Es lo mismo que T5 de teams-lab: `isolation: 'worktree'` deja huérfano todo worktree con commits. Esto respalda que los worktrees los cree y los borre un hook.
 7. Lateral: en T2, las líneas de `SessionStart` y `PreToolUse` traían `session_id` distintos. La primera probablemente es de un arranque interrumpido por el diálogo de autocompact. No afecta las conclusiones.
 
-## Propuesta (sin código de producción hasta tu OK)
+## Propuesta
+
+**Aprobada el 2026-12-01 e implementada en M2** (P1, P2, P4 con tests; P3 solo documentación). Precisiones de la aprobación:
+- P2 solo cuenta como cobertura las formas que el spike probó (`".team"`, `".team/**"` y los dos paths exactos de settings). `"./.team"` cuenta como no cubierto (limitación documentada, no probada).
+- Modo `warn` por defecto; `strict` apagado.
+- P4 nombra los paths en el resultado y en el run state, y vive en `lib/worktrees.py` para lanes y Best of N.
 
 ### P1. El sandbox es la defensa primaria de `.team/` y `.claude/settings*.json` frente a Bash
 - El chequeo textual de Bash en `gate_control_files.py` se queda como defensa **secundaria**: atrapa atajos cuando el sandbox está apagado (Windows nativo, o un proyecto sin la config).

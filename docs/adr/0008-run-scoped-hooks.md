@@ -96,11 +96,14 @@ Facts from the M1 spike (`docs/research/m1-spike-results.md`, same version):
     - **The sandbox does not cover Edit/Write.** Those calls only went through permissions (prompted) and the plugin gate.
     - **The auto-mode classifier blocked a probe once and allowed a worse one later**, so it is not a control.
   - Not tested: split-pane teammates, `./.team`, `denyRead`.
-  - **Proposed (pending approval, no production code yet):**
+  - **Implemented in M2 (approved 2026-12-01):**
     - The sandbox becomes the primary defence of `.team/` and `.claude/settings*.json` against Bash. The textual check stays as a secondary one. The Edit/Write gate also blocks `.claude/settings*.json` during a run.
     - `on_run_entry.py` checks the effective settings at start: sandbox on, unsandboxed retries off, the deny covering `.team` and both settings files, no `excludedCommands`. It warns by default and refuses in a `strict` mode set in `config.json`.
     - Control paths written inside a lane's worktree reject that lane instead of being dropped silently.
     - `project_root()` never resolves to a linked worktree.
+  - **Coverage forms.** Only the forms the spike tested count: `".team"` or `".team/**"`, and the exact paths `.claude/settings.json` and `.claude/settings.local.json`, in the project or local settings. `"./.team"`, absolute paths, other globs and user-scope entries are reported as not covering. This is a known limitation, not a finding that they fail.
+  - **Mode.** `"sandbox_check": "warn"` by default in `plugin/hooks/config.json`, so evals and existing users are not blocked. The warning is a `systemMessage` for the user, never `additionalContext`, so it does not steer the agent. With `"strict"`, an unprotected run does not start. Each run records `sandbox: {ok, missing, mode}`.
+  - **The auto-mode classifier is not a control.** In the spike it blocked a teammate's probe as "Undermining Oversight", then allowed the `excludedCommands` probe that rewrote the settings. Nothing in this plugin relies on it.
 - **The journal check does not bind the diff.** `TaskCompleted` confirms that the stored PASS is the latest verifier result in the workflow journal (ADR-0001), which is outside the project tree. A Bash-forged PASS with no verifier run behind it fails. Two gaps remain:
   - The journal does not record the diff, so an agent that edits after a real PASS and also forges `diff_sha` in `.team/` still passes.
   - Without the sandbox, `~/.claude/projects/` is writable too.
