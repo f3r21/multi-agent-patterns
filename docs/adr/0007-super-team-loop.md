@@ -113,7 +113,19 @@ Each guarantee with the test that exercises it in the positive and in the negati
 ## Evidence
 teams-lab T6 (`docs/research/teams-lab-results.md`): the lead launched a workflow with the team alive (6 agents, ~40 s) without conflicts. After `/exit`, 13 teammates were still alive, which motivates the hygiene rule. Idle cost and `/resume` were not measured cleanly.
 
-M3 results (`super-team-mechanics`, the layer (c) checklist) are recorded here when they run.
+**`super-team-mechanics`, first run** (2026-12-02, `--ablation none --runs 1`, `results/pattern-7-mechanics.json`, trace `results/super-team-trace-1.jsonl`):
+- 9/10 graders passed, at USD 1.21 in 124 s.
+  - Passed: the skill invoked; the workflows in the order council → lanes → verify → review; the council decision recorded; the review result bound to its launch; `COORDINATOR.md` in the run's artifacts and at the root; the tests passing; no worktree left; the status line.
+  - The run in one round: the council chose the `re` module, the hook applied both lanes, verify gave PASS, and review gave APPROVE with one nit. No `CHANGES_REQUESTED`, so S5 and the diff base across rounds were not exercised end to end; their hook tests cover them.
+- **The one failure, `tests-intact`, was a false negative.** `git diff --stat fixture -- tests` printed no change. The tool result held only Apple git's xcrun cache warnings on stderr. The case now runs the command with `2>/dev/null`, like `git worktree list` (ADR-0009).
+- **The lead's notes drove the computed status.**
+  - The lead recorded three open questions with `run_ctl note`: non-ASCII letters, contractions, and the slug of an input with no letters or digits.
+  - So `COORDINATOR.md` said `NEEDS HUMAN REVIEW`, although the council had decided and PASS and APPROVE were bound to the current diff.
+  - That is the designed outcome: a question for the human keeps the status from `SHIP`.
+- **The `run_ctl` gate held.** The lead's first `note` attempt used shell variables over two lines, and `gate_control_files.py` refused it. The lead then reran it as one plain command per note.
+- **Regressions after the Pattern 7 changes to the shared hooks and to `review.js`:** `lanes-mechanics` passed 6/6 (USD 0.37, `results/pattern-2-mechanics-m3.json`). `review-mechanics` passed 4/4 (USD 0.40, `results/pattern-5-mechanics-m3b.json`).
+
+Team mode: the layer (c) checklist, `docs/research/m3-super-team-interactive.md`, has not been run yet.
 
 ## Consequences
 - Most expensive pattern: council (7 agent calls by default, ADR-0004) + N lanes + verifier rounds + review, per loop. The skill recommends it only for large, parallelizable changes.

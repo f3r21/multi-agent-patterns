@@ -2,7 +2,7 @@
 
 A Claude Code plugin with seven research-backed multi-agent patterns — Builder + Verifier, Parallel Lanes, Best of N, Blind Council, Specialist Reviewers, Verbatim Handoff and the Super Team Loop — **enforced with hooks, not just prompts**.
 
-> Status: pre-alpha (M0). See [SCOPE.md](SCOPE.md) for goals, evidence and roadmap.
+> Status: pre-alpha (M3: all seven patterns implemented; M4 adds the decision-tree skill). See [SCOPE.md](SCOPE.md) for goals, evidence and roadmap, and `docs/adr/` for each pattern's guarantees.
 
 ## Try it (development)
 
