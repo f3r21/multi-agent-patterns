@@ -317,5 +317,94 @@ class TruncatedResultTest(CouncilHookCase):
         self.assertIn("result truncated and workflow record unavailable", self.context(r))
 
 
+
+RUN3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "council")
+
+
+class Run3RegressionTest(CouncilHookCase):
+    """council-mechanics run 3 (2026-12-02): the workflow decided with a 1200-character decision, but the
+    task-notification escapes < and > inside <result> (`<root>` arrived as `&lt;root&gt;`), so the hook
+    read 1206 characters and rejected the council. Fixtures: the real workflow record and notification."""
+    LAUNCH = "toolu_01PGXZqeYS131DgRMwraJ8Hu"
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(RUN3, "run3-record.json")) as f:
+            self.record = json.load(f)
+        with open(os.path.join(RUN3, "run3-notification.txt")) as f:
+            self.notification = f.read()
+        self.assertEqual(len(self.record["result"]["decision"]), 1200)
+        self.assertIn("&lt;root&gt;", self.notification)
+
+    def launch_run3(self):
+        self.assertExit(self.launch(self.record["args"], tool_use_id=self.LAUNCH), 0)
+        p = self.payload("posttooluse_workflow_review_launched", tool_use_id=self.LAUNCH)
+        p["tool_input"] = {"name": COUNCIL, "args": self.record["args"]}
+        p["tool_response"].update(taskId=self.record["taskId"], runId=self.record["runId"])
+        self.assertExit(self.run_hook("on_workflow_launched.py", p), 0)
+
+    def notify_run3(self, with_record):
+        if with_record:
+            d = os.path.join(self.projects_dir(), S1, "workflows")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, self.record["runId"] + ".json"), "w") as f:
+                json.dump(self.record, f)
+        p = self.payload("userpromptsubmit_review_notification",
+                         transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        p["prompt"] = self.notification
+        r = self.run_hook("on_verdict.py", p)
+        self.assertExit(r, 0)
+        return r
+
+    def assertDecidedExactly(self, r):
+        rec = self.run_state()["council"]
+        self.assertEqual(rec["status"], "decided", rec.get("reason"))
+        self.assertEqual(rec["decision"], self.record["result"]["decision"])
+        self.assertIn("`<root>/.index.json`", rec["decisions_block"])
+        self.assertNotIn("&lt;", rec["decisions_block"])
+        self.assertIn(rec["decisions_block"], self.context(r))
+
+    def test_the_workflow_record_is_read_first_and_the_decision_is_exact(self):
+        self.launch_run3()
+        # Make the notification's copy differ, so only a hook that reads the record first passes.
+        self.notification = self.notification.replace("rejected separately.", "rejected later.")
+        self.assertNotEqual(self.notification.count("rejected later."), 0)
+        self.assertDecidedExactly(self.notify_run3(with_record=True))
+
+    def test_without_the_record_the_notification_is_unescaped(self):
+        self.launch_run3()
+        self.assertDecidedExactly(self.notify_run3(with_record=False))
+
+
+class DecisionLengthTest(unittest.TestCase):
+    """The hook counts code points, as council.js does with Array.from: never bytes or UTF-16 units."""
+    def pending(self):
+        return council.launch_problem(council_args())[0]
+
+    def result_with(self, decision):
+        r = run_council(council_args(), dict(three_proposals(), synthesize=dict(SYNTH, decision="x")))["result"]
+        return dict(r, decision=decision)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_1200_code_points_pass_whatever_their_bytes(self):
+        for decision in ("a" * 1200, "é" * 1200, "😀" * 1200, "a" * 1199 + "…"):
+            record, _ = council.process(self.pending(), True, self.result_with(decision), "completed")
+            self.assertEqual(record["status"], "decided", (len(decision.encode()), record.get("reason")))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_reason_says_what_is_wrong_with_the_decision_and_keeps_its_length(self):
+        cases = {None: ("missing", None), "  ": ("empty", 2), "a" * 1201: ("over the 1200-character cap (1201 characters)", 1201)}
+        for decision, (reason, length) in cases.items():
+            with self.subTest(decision=None if decision is None else len(decision)):
+                result = self.result_with(decision)
+                if decision is None:
+                    del result["decision"]
+                record, message = council.process(self.pending(), True, result, "completed")
+                self.assertEqual(record["status"], "rejected")
+                self.assertIn("decision " + reason, record["reason"])
+                self.assertEqual(record.get("decision_length"), length)
+                self.assertIn(reason, message)
+
+
 if __name__ == "__main__":
     unittest.main()

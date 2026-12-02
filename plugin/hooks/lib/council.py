@@ -143,6 +143,20 @@ def _schema_ok(result, seat_count):
             and isinstance(result.get("scores"), dict) and isinstance(result.get("first_places"), dict))
 
 
+def decision_problem(decision):
+    """None for a usable decision; otherwise what is wrong with it. Length is in code points (len()), as
+    council.js counts it with Array.from(): never bytes or UTF-16 units."""
+    if decision is None:
+        return "missing"
+    if not isinstance(decision, str):
+        return "not a string"
+    if not decision.strip():
+        return "empty"
+    if len(decision) > DECISION_CHARS:
+        return "over the {}-character cap ({} characters)".format(DECISION_CHARS, len(decision))
+    return None
+
+
 def decisions_block(previous, winner, decision):
     """The exact <decisions> block every later handoff copies (ADR-0004; required verbatim by ADR-0007)."""
     lines = ([previous.strip("\n")] if previous.strip() else []) + [
@@ -173,18 +187,19 @@ def process(pending, completed, result, status_text, truncated=False):
         == recount["mapping"] else ["mapping"]
     wrong += [k for k in RECOUNTED if result.get(k) != recount[k]]
     decision = result.get("decision")
-    has_decision = isinstance(decision, str) and bool(decision.strip()) and len(decision) <= DECISION_CHARS
-    expected = "no_quorum" if recount["winner"] is None else "decided" if has_decision else "no_synthesis"
-    if result["status"] == "decided" and not has_decision:
-        wrong.append("decision (missing, empty or over {} characters)".format(DECISION_CHARS))
+    problem = decision_problem(decision)
+    expected = "no_quorum" if recount["winner"] is None else "decided" if problem is None else "no_synthesis"
+    if result["status"] == "decided" and problem:
+        wrong.append("decision " + problem)
     elif result["status"] != expected:
         wrong.append("status (the recount gives {})".format(expected))
     if result["status"] == "decided" and not (_strings(result.get("dissent")) and _strings(result.get("open_questions"))):
         wrong.append("dissent/open_questions")
     if wrong:
         reason = "{} differ(s) from the hook's recount".format(", ".join(wrong))
-        return ({"status": "rejected", "reason": reason, "reported_winner": result.get("winner")},
-                "Council result rejected: {}. {}".format(reason, RELAUNCH))
+        rejected = {"status": "rejected", "reason": reason, "reported_winner": result.get("winner"),
+                    "decision_length": len(decision) if isinstance(decision, str) else None}
+        return rejected, "Council result rejected: {}. {}".format(reason, RELAUNCH)
     facts = {k: recount[k] for k in ("scores", "first_places", "winner", "tie_break", "invalid_ballots")}
     facts["mapping"] = {l: dict(seats[s], seat=s) for l, s in recount["mapping"].items()}
     if expected != "decided":

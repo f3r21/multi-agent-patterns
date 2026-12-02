@@ -119,10 +119,19 @@ teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindn
 
 **`council-mechanics`, first run (2026-12-02, `--ablation none --runs 3`):**
 - 2/3 runs passed every grader.
-- Run 3 failed on the decision length:
-  - The synthesizer returned a decision of about 1400 characters, over the 1200 cap, and the hook rejected the council, as designed. No decision was recorded.
+- Run 3 failed: the hook rejected a valid council.
   - The lead did not fabricate a `<decisions>` block, and it reported `WINNER: none`.
-  - Fix: the workflow now enforces the cap itself, with one shortening retry and then `no_synthesis` (*Decision*, step 5). The first version clipped the decision with an ellipsis instead.
+  - **Diagnosis** (workflow record `plugin/hooks/tests/fixtures/council/run3-record.json`): the workflow returned `decided` with a decision of exactly 1200 characters, inside the cap.
+  - **Cause.** The task notification escapes `<` and `>` inside `<result>`: `` `<root>/.index.json` `` arrived as `` `&lt;root&gt;/.index.json` ``. The hook parsed the escaped text, counted 1206 characters, and rejected the council for its length.
+  - **Ruled out with evidence:**
+    - byte counting (the decision is ASCII, and the hook and `council.js` both count code points);
+    - an off-by-one (`process()` accepts the record);
+    - truncation (2721 characters, no marker).
+  - **The escaping is systematic.** All 47 kept notifications escape `<` and `>`; none contains a raw `<` inside `<result>`.
+  - **Fix (ADR-0009):** `on_verdict.py` reads the workflow record first; only without it does it parse the notification, with the escaping undone. The record was written 3 ms before the notification in this run.
+    - The rejection reason now says whether the decision is missing, empty or over the cap (with its length), and the rejected artifact keeps `decision_length`.
+    - Regression tests replay this run's real record and notification (`test_council.py`, `Run3RegressionTest`): with the record, its text wins; without it, the unescaped notification is decided.
+  - The shortening retry (*Decision*, step 5) was added before this diagnosis. It stays as the guard for a decision that is really over the cap; the first version cut the decision mid-text with an ellipsis.
 
 `council-quality` calibration: pending.
 

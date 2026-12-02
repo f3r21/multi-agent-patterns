@@ -9,10 +9,12 @@ pending_review, its status is completed, the <result> validates against that wor
 the diff hash is unchanged since launch. Any other notification is ignored. This hook is the only
 writer of verdicts and reviews, and it re-applies the verdict rules of verify.js and review.js.
 
-The notification cuts <result> at about 8000 characters (v2.1.333). A result that does not parse
-is read from the workflow record, <dir of transcript_path>/<session_id>/workflows/<wf_run_id>.json,
-which Claude Code writes outside the project tree. Its path comes from the payload and
-pending_*, never from the notification text."""
+The result is read from the workflow record first, <dir of transcript_path>/<session_id>/workflows/
+<wf_run_id>.json, which Claude Code writes outside the project tree just before the notification. Its
+path comes from the payload and pending_*, never from the notification text. The notification is only
+the fallback, for two reasons: it cuts <result> at about 8000 characters (v2.1.333), and it escapes
+< and > inside it as &lt; and &gt; (council-mechanics run 3: a 1200-character decision arrived as 1206).
+The fallback undoes that escaping before parsing."""
 import json
 import os
 import re
@@ -31,6 +33,12 @@ DIMENSIONS = ("security", "simplicity", "edge-case")
 MIN_EVIDENCE_CHARS = 20  # must match plugin/workflows/review.js
 NAMES = {"verify": "Verification", "review": "Review"}
 TRUNCATED = re.compile(r"\.\.\. \(truncated \d+ chars")
+
+
+def unescape(text):
+    """Undo the notification's escaping of <result>: observed for < and > in every kept notification
+    (47 of them, v2.1.334); & is undone too, last, in case it is escaped as well."""
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 def tag(text, name):
@@ -188,10 +196,12 @@ root, sid = rs.project_root(payload), payload["session_id"]
 max_rounds = rs.config()["max_rounds"]
 status = tag(prompt, "status")
 raw = tag(prompt, "result") or ""
-try:
-    result = json.loads(raw)
-except ValueError:
-    result = workflow_record_result(payload, pending)
+result = workflow_record_result(payload, pending)
+if result is None:
+    try:
+        result = json.loads(unescape(raw))
+    except ValueError:
+        result = None
 
 
 def finish(r, store):
