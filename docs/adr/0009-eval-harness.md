@@ -45,7 +45,7 @@ Three layers, each covering what the others cannot:
   4. A `tool_used` grader with `input_match` confirms the test command ran.
   5. **Tests untouched.** A `regex` with `match: not_contains` on `trace` rejects any `Edit`, `Write`, `MultiEdit` or `NotebookEdit` call whose `file_path` or `notebook_path` is under `tests/`. **Known gap:** writes through Bash (`sed -i`, `>`, `tee`, `python -c`) are not tool-specific inputs, so this grader does not see them. Grepping Bash commands for `tests/` would be too broad, because running the tests also names that path. The `llm` judge's rubric must flag Bash writes to test files. The hidden cases of Pattern 3's own evaluator (ADR-0003) are the defence inside the plugin.
   5. Indicators with `arm: with-only` (`tool_used: Skill` or `Workflow`) show the plugin fired; they do not score.
-- **Pass criterion per pattern (v1).** Report Δ with spread: mean ± standard deviation of each arm, from `--json`. A pattern beats the baseline only if **Δ exceeds the observed spread of the W/OUT arm**; Δ > 0 is not enough. If 3 runs do not separate the arms, raise runs for that pattern instead of declaring a winner (ties go to the control, as in bake-off-variance.md).
+- **Pass criterion per pattern (v1).** Report Δ with spread: mean ± standard deviation of each arm, from `--json`. A pattern beats the baseline only if **Δ exceeds the observed spread of the W/OUT arm**; Δ > 0 is not enough. If 3 runs do not separate the arms, raise runs for that pattern instead of declaring a winner (ties go to the control, as in bake-off-variance.md). The v1 release criterion built on this rule, including the Ceiling exit path, is ADR-0010.
 - **Mechanics cases vs quality cases.**
   - A *quality* case describes the task, never the pattern, and measures Δ against the baseline.
   - A *mechanics* case (`tags: [pattern-N, mechanics]`) names the plugin's workflow or skill in the prompt, to check the infrastructure: the workflow launches, its result arrives, the hooks fire. The baseline arm cannot follow that prompt, so a mechanics case **does not measure Δ**. Run it with `--ablation none` and never count it toward the pass criterion.
@@ -58,7 +58,7 @@ Three layers, each covering what the others cannot:
   - **Run-to-run consistency:** the spread of the score, and which planted defects each run finds.
   - **Cost:** USD per detected planted defect.
 
-  A pattern that ties on detection can still win on these axes, and the report says which axis it won on. Hardening a case without bound until the plugin wins measures the hardening, not the plugin.
+  A pattern that ties on detection can still win on these axes, and the report says which axis it won on. Hardening a case without bound until the plugin wins measures the hardening, not the plugin. ADR-0010 makes this exit a valid way for a pattern to pass v1.
 - **One grader per expected detection.** When a case plants several defects, each gets its own grader, and the grader credits detection whatever agent or dimension reported it. Every defect must break an explicit sentence of the prompt's request, so the `llm` judge grades against the request and never has to argue about the spec.
 - **Budget (Max 5x).** Evals always run **per pattern** and always with a cost cap:
 

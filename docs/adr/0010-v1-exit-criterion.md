@@ -1,0 +1,63 @@
+# ADR-0010: v1 exit criterion per pattern
+
+- **Status:** proposed
+- **Date:** 2026-12-01
+- **Pattern:** cross-cutting (release criterion for #1–#7)
+
+## Context
+SCOPE.md §1 defined v1 success as "every pattern has `claude plugin eval` cases that beat the no-plugin baseline". The evidence so far shows that this criterion cannot be met for at least one pattern, and that it measures the wrong thing for others:
+
+- **Capability ceiling.** Kim et al. (SCOPE.md §3.1) find that once a single agent already does well (~45%), adding agents makes results worse. Pattern 5 reached that ceiling twice (ADR-0009, Evidence):
+  - `review-textkit-notes` (~75 lines, 1 file): W/OUT found all 3 defects in 3/3 runs.
+  - After one round of hardening, `review-arxiv-listener` (511 lines, 8 files): W/OUT 1.0, 3/3 defects, 0 decoys.
+
+  The baseline cannot be beaten on detection when it already scores 1.0.
+- **Measured on secondary axes, the pattern lost.** In the guided measurement (`review-arxiv-listener-guided`, `--runs 3`), both arms scored **1.0 ± 0**. WITH cost **USD 1.66 vs 0.85** for W/OUT (0.184 vs 0.094 per detected defect).
+- **Discovery.** In that same measurement the model launched the review workflow in **0/3** runs, even when told to use a code-review workflow if one was available. A plugin workflow is not discovered from its description alone, so a quality Δ for an untriggered pattern measures discovery, not the pattern.
+- **What the patterns are actually for.** Several patterns exist to *guarantee* something: a fresh verifier, a PASS bound to the diff hash, disjoint ownership, a blind selection, a verbatim handoff. Those guarantees are enforced by hooks and code (CLAUDE.md rule 1), and they are tested directly, not through a quality score.
+
+A release criterion has to accept an honest "no gain in quality, here is what it guarantees and what it costs", and must never reward tuning a case until the plugin wins (ADR-0009, *Calibrate → freeze → measure*).
+
+## Decision
+A pattern **passes v1** when it meets all four conditions below.
+
+1. **Mechanics.** On the release commit:
+   - every grader of the pattern's `mechanics` eval cases passes, and
+   - the hook unit tests pass (`python3 -m unittest discover -s plugin/hooks/tests`, ADR-0009 layer b).
+
+   Patterns with an agent-team carrier also need their layer (c) checklist run once (e.g. `docs/research/m2-lanes-interactive.md`).
+2. **Guarantees.** The pattern's ADR lists each guarantee it gives. For each one it names a test or eval that exercises it in the **positive** (the rule allows what it should) and in the **negative** (the rule blocks or detects the violation). A guarantee without both is not claimed.
+3. **Quality**, one of two:
+   - **(a) Measured gain.** A quality case is calibrated on the W/OUT arm only, frozen, and measured with `runs ≥ 3`. Its Δ must exceed the spread of the W/OUT arm (ADR-0009, *Pass criterion per pattern*).
+   - **(b) Ceiling exit.** The baseline sits at the capability ceiling after **one round of hardening**, the same rule as ADR-0009, *Ceiling exit*. The pattern then reports the secondary axes from the same runs: false positives, run-to-run consistency and USD per unit of result. Its ADR states that the pattern's value is its guarantees and its measured cost, **not** quality.
+
+   Either way, a measured Δ ≤ 0 is reported as it is. A case is never re-calibrated after a WITH arm has been seen.
+4. **Trigger.** If the pattern depends on the model discovering it on its own, the discovery finding is recorded (as ADR-0009 did for Pattern 5). The quality measurement then waits for the explicit trigger of M4 (the decision-tree skill) and does not block v1. The pattern still has to meet conditions 1 and 2.
+
+v1 as a whole also keeps the rest of SCOPE.md §1: fleet governance (REGISTRY, CHANGELOG, FEEDBACK, usage metrics) and `COORDINATOR.md`.
+
+### Status on 2026-12-01
+| # | Pattern | 1. Mechanics | 2. Guarantees | 3. Quality | 4. Trigger |
+|---|---|---|---|---|---|
+| 1 | Builder + Verifier | Hook tests only; no `mechanics` eval case yet | To list in ADR-0001 | Not measured | Not recorded |
+| 2 | Parallel Lanes | `lanes-mechanics` passed (all 6 graders, `results/pattern-2-mechanics-m2b.json`); layer (c) checklist not run yet | To list in ADR-0002 | Not measured | Not recorded |
+| 3 | Best of N | `best-of-n-mechanics` passed (all 8 graders in 3/3 runs, `results/pattern-3-mechanics.json`) | Listed in the *Enforcement* section of ADR-0003, with tests in `test_best_of_n*.py`; the eval mapping is still to be done | **(b) Ceiling exit**: W/OUT 1.0 in round 0 and in round 1 (after hardening); about USD 0.15 per task for one agent, vs USD 0.41–0.54 per mechanics run; winner never `cand-bad` (3/3); `decided_by` judge 3/3 | Recorded: WITH launched the workflow 0/2 times; quality pending a below-ceiling task or the M4 trigger |
+| 4 | Council | M3 | — | — | — |
+| 5 | Specialist Reviewers | `review-mechanics` passed (all 4 graders, `results/pattern-5-mechanics-m2b.json`) | To list in ADR-0005 | **(b) Ceiling exit**: 1.0 ± 0 in both arms, USD 1.66 vs 0.85 | Recorded: 0/3 workflow launches; quality pending the M4 trigger |
+| 6 | Verbatim + Decisions | Hook tests only | To list in ADR-0006 | Not applicable: it is a handoff rule, not an output | — |
+| 7 | Super Team Loop | M3 | — | — | — |
+
+## Enforcement
+Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
+
+## MAST failure modes addressed
+- FM-3.3 Incorrect verification, applied to ourselves: a criterion that only counts Δ > 0 would reward graders and cases tuned until the plugin wins. Condition 3 forbids that, and condition 2 tests each guarantee in both directions.
+
+## Evidence
+ADR-0009, *Evidence*: the two Pattern 5 calibrations (W/OUT at 1.0), the guided measurement (1.0 ± 0 in both arms; USD 1.66 vs 0.85; 0/3 workflow launches, 2/3 runs with ad hoc plugin agents), and the second empty-plugin smoke, where a brittle grader alone produced Δ = −0.25.
+
+## Consequences
+- A pattern can pass v1 without beating the baseline on quality. Its README entry then says so, with its cost, instead of claiming a gain.
+- Conditions 1 and 2 add work to every ADR: listing the guarantees with positive and negative tests. ADRs 0001, 0002, 0005 and 0006 still need that list before release.
+- Patterns 1 and 6 need a `mechanics` eval case, or a documented reason why hook tests cover them fully, before release.
+- Quality measurements for discovery-dependent patterns move to M4. Until then, those patterns ship on their guarantees and cost.

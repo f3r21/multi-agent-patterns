@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UserPromptSubmit: persist the /verify verdict or the /review result from its <task-notification>
-(ADR-0001, ADR-0005), or apply the /lanes result (ADR-0002, lib/lanes.py).
+(ADR-0001, ADR-0005), apply the /lanes result (ADR-0002, lib/lanes.py), or freeze and apply a
+Best of N (ADR-0003, lib/best_of_n.py).
 
 A result is accepted only if the notification's tool-use-id (and task-id) match pending_verify or
 pending_review, its status is completed, the <result> validates against that workflow's schema and
@@ -19,6 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 from lib.diff_hash import diff_hash  # noqa: E402
+from lib import best_of_n as bon  # noqa: E402
 from lib import lanes  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
@@ -199,12 +201,21 @@ def finish(r, store):
 
 
 if kind in rs.WORKTREE_WORKFLOWS:
-    # The lanes hook validates, applies and always removes the run's worktrees (ADR-0002).
-    wt_record, message = lanes.process(root, run, pending, status == "completed", result)
-    if status != "completed":
-        message = "Lanes did not complete (status: {}). Nothing applied; worktrees removed.".format(status)
+    # These hooks validate, apply and always remove the worktrees they created (ADR-0002, ADR-0003).
+    completed = status == "completed"
+    if kind == bon.GEN:
+        wt_record, message, select = bon.process_generate(root, run, pending, completed, result)
+        updates = {"best_of_n": wt_record, "pending_" + bon.SEL: select}
+    elif kind == bon.SEL:
+        wt_record, message = bon.process_select(root, run, pending, completed, result)
+        updates = {"best_of_n": wt_record}
+    else:
+        wt_record, message = lanes.process(root, run, pending, completed, result)
+        updates = {kind: wt_record}
+        if not completed:
+            message = "Lanes did not complete (status: {}). Nothing applied; worktrees removed.".format(status)
     try:
-        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update({kind: wt_record})))
+        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(updates)))
     except rs.StateError as e:
         rs.block(str(e))
     rs.emit_context("UserPromptSubmit", message)

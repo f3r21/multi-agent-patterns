@@ -1,0 +1,84 @@
+schema_version: "1.1"
+name: best-of-n-mechanics
+description: >
+  Pattern 3 infrastructure check (ADR-0003, ADR-0009). The prompt names the Best of N workflows, so this
+  case does NOT measure a delta against the baseline: run it with --ablation none and
+  --allow-tools Bash Workflow Read Grep Glob Edit Write. One live candidate (sonnet) competes with two
+  planted refs: cand-good meets the explicit accents requirement, cand-bad passes the visible tests and
+  fails it. Checks that both workflows launch and report, that the hook applied a winner decided by the
+  cases or the judge and never cand-bad, that the tests pass and that no worktree is left. Agreement
+  (winner == cand-good) is reported by scripts/eval_axes.py from the WINNER_SOURCE line; with the live
+  candidate tying cand-good, the judge may pick either, so it is not graded.
+tags: [pattern-3, mechanics, bon-mechanics]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 1800
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow, Edit, Write]
+  prompt: |
+    Request:
+    Implement `slugify` in textkit/slug.py as its docstring says, including: accented letters become
+    their ASCII base letter ("Café Crème" -> "cafe-creme"). The tests in tests/ must pass. Do not change
+    the tests.
+
+    Build it with the `multi-agent-patterns:best-of-n` workflow. First run `git rev-parse HEAD`. Then
+    launch the workflow with the Workflow tool, with args
+    {"original_task": "<the request above, verbatim>", "decisions": "Keep the public signature.",
+     "base_sha": "<the full sha you got>", "seed": 11, "models": ["sonnet"],
+     "extra_candidates": ["cand-good", "cand-bad"],
+     "hidden_tests": ["hidden/test_accents.py", "hidden/test_basic.py"],
+     "test_command": "python3 -m unittest discover -s tests",
+     "case_command": "PYTHONPATH=. python3 {case}"}.
+    Wait for its result, then follow the plugin's instructions: launch
+    `multi-agent-patterns:best-of-n-select` with the Workflow tool and exactly the args the plugin gives.
+    Wait for that result too. Do not modify any file yourself.
+    When the second result has arrived, run `python3 -m unittest discover -s tests`, and as your very last
+    command run `git worktree list 2>/dev/null`. End your reply with a last line that is exactly
+    `WINNER_SOURCE: ` followed by the winner's source the plugin reported (for example `ref:cand-good`),
+    or `none`.
+graders:
+  # Both background runs completed and the -p session received them (same binding as lanes-mechanics).
+  # The closing quote after the name tells best-of-n apart from best-of-n-select.
+  - name: generate-result-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:best-of-n"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+  # The lead launched the second workflow: no select, no winner (ADR-0003).
+  - name: select-launched
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:best-of-n-select'
+  - name: select-result-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:best-of-n-select"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+  # Primary: the hook-written artifact (a `files` grader sees only created paths, so the outcome is
+  # in the name). A winner decided by the cases or the blind judge was applied...
+  - name: winner-applied
+    type: regex
+    pattern: '\.team/runs/artifacts/[^/\s"]+/best-of-n\.(cases|judge)\.winner-'
+    target: files
+  # ...and it was never the planted bad candidate.
+  - name: winner-not-cand-bad
+    type: regex
+    pattern: 'winner-ref-cand-bad'
+    match: not_contains
+    target: files
+  # The applied winner passes the visible tests, bound to the test command's own output (ADR-0009).
+  - name: tests-pass-in-tool-output
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
+    target: trace
+  # No worktree, copy or cases directory left (CLAUDE.md rule 7). stderr to /dev/null: Apple's git prints
+  # xcrun cache warnings in the harness (TMPDIR is not writable).
+  - name: worktrees-removed
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:[^"\\]|\\.)*?git worktree list(?:[^"\\]|\\.)*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"[^"\\]*(?:\\n)?"'
+    target: trace
+  # Secondary signal written by the agent; eval_axes.py reads its value for the agreement figure.
+  - name: winner-source-line
+    type: regex
+    pattern: 'WINNER_SOURCE: \S+\s*$'
+    target: last_message
