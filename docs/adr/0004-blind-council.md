@@ -1,34 +1,117 @@
 # ADR-0004: Blind Council as a workflow
 
-- **Status:** proposed
-- **Date:** 2026-12-01
+- **Status:** proposed (M3 implementation)
+- **Date:** 2026-12-01 (refined 2026-12-02)
 - **Pattern:** #4 Council of Models
 
 ## Context
-A council collects independent proposals for a design decision and picks one by vote. LLM judges prefer their own output when they can recognize it; under blind evaluation that self-preference disappears (SCOPE.md §3.7). Blindness therefore has to be guaranteed, not requested. Per SCOPE.md §2 the council is Claude-only: diversity comes from mixing models (opus / sonnet / fable), `effort`, and each seat's stance.
+A council collects independent proposals for a design decision and picks one by vote. LLM judges prefer their own output when they can recognize it; under blind evaluation that self-preference disappears (SCOPE.md §3.7). Blindness therefore has to be guaranteed, not requested. Per SCOPE.md §2 the council is Claude-only: diversity comes from mixing models (opus / sonnet / fable), `effort`, and each seat's stance. The plan is Max 5x, so the default council is light.
+
+Facts that shape the mechanism:
+- A workflow's `agent()` takes `model` and `effort` per call, so one workflow can seat different models and efforts.
+- Workflows have no `Math.random()` or `Date.now()` (SCOPE.md §5): every shuffle is seeded from `args.seed`.
+- The task notification cuts `<result>` at about 8000 characters (ADR-0009), so the result is clipped and full proposals stay in the workflow record.
+- The hook already re-checks what a workflow reports before persisting it (verify, review, Best of N; ADR-0001, ADR-0003, ADR-0005).
 
 ## Decision
-A **dynamic workflow** in three phases:
-1. **Propose:** each seat returns a proposal under one common `schema` (same fields, length cap), so style differences do not leak identity.
-2. **Vote blind:** proposals get neutral labels (A, B, C…) in an order shuffled with a seed passed via `args` (`Math.random()` and `Date.now()` are unavailable in workflows; SCOPE.md §5). Each seat ranks all proposals.
-3. **Synthesize:** a synthesizer receives the tally and the winning proposal.
+A **dynamic workflow**, `multi-agent-patterns:council`, in three phases, with a hook that re-counts the vote before anything is recorded.
 
-Default is the light mode of 3 calls per phase (SCOPE.md §2, moderate token budget).
+**Args:** `{original_task, decisions?, question, seed, seats?}`.
+- `seed` is an integer.
+- `seats` is a list of 2 to 5 `{model, effort, stance}`. `model` is one of `opus`, `sonnet`, `haiku`, `fable`, and `effort` one of `low`…`max`. `stance` is a short instruction of at most 200 characters.
+- Default seats:
+  - `opus`/`high`, "pragmatist";
+  - `sonnet`/`medium`, "minimalist";
+  - `sonnet`/`medium`, "risk-first".
+
+  `fable` is used only when `args.seats` asks for it.
+
+1. **Propose.** One fresh agent per seat (plugin agent `council-seat`, read-only), with that seat's `model`, `effort` and stance. Every seat gets the same `<original_task>`, `<decisions>` and `question` (ADR-0006).
+   - Each returns one common schema: `{title, approach, tradeoffs, risks}`, with a character cap per field (120 / 1500 / 600 / 600). The workflow also clips each field in code.
+   - A seat whose agent returns nothing has no proposal and casts no ballot.
+   - Fewer than 2 proposals means no vote and no decision.
+2. **Anonymize (code).**
+   - Proposals get the labels `A`, `B`, `C`… through a seeded shuffle of the proposing seats.
+   - Model names (`opus`, `sonnet`, `haiku`, `fable`, `claude`) and the seats' stance words are replaced by `[redacted]` in every field, case-insensitively. The count of redactions is part of the result.
+   - The stance travels only in the proposer's own prompt.
+3. **Vote blind.** One **fresh** agent per proposing seat, with the same model and effort as the seat.
+   - **A voter gets no stance.** Its prompt holds only `<original_task>`, `<decisions>`, `question`, the ballot instructions and the other proposals, never its seat's stance. Otherwise a "risk-first" voter would vote its stance instead of the proposals' merit.
+   - It sees only the **other** seats' proposals, never its own. In this ADR's first version every seat ranked all proposals and only the tally dropped the own vote. Leaving the own proposal off the ballot is stronger: there is no self-vote to drop.
+   - Each voter sees the other proposals in a cyclically rotated order (voter *i* starts at position *i*), which spreads position bias across voters.
+   - Schema: `{ranking, reason}`. `ranking` is the list of the other labels, best first, restricted by an `enum` to those labels.
+   - A ballot that misses a label, repeats one or contains the voter's own label is **invalid**: it is dropped and counted in `invalid_ballots`.
+4. **Tally (code).** Borda: with *k* labels on a ballot, the first gets *k* points and the last 1.
+   - Fewer than 2 valid ballots means no decision (`status: no_quorum`).
+   - **Tie-break**, deterministic and recorded in `tie_break`:
+     1. most first places (`first_places`);
+     2. then the first of the tied labels in a seeded shuffle (`seed`).
+
+     `tie_break` is `none` when the top score is unique.
+5. **Synthesize.** A fresh `council-synthesizer` agent (sonnet, `effort: medium`) receives the winning proposal, the scores, and the dissent: the other proposals' titles and risks, and the voters' reasons.
+   - It returns `{decision, dissent, open_questions}`, with `decision` capped at 1200 characters.
+   - It writes the decision **from the winning proposal**. Ideas from other proposals go only into `dissent`.
+
+**Result** (clipped to stay under the notification limit):
+- `seed`, the proposing seats, the label → seat mapping (revealed only after voting), the ballots, `invalid_ballots`, `scores`, `winner`, `tie_break` and `redactions`;
+- the proposal titles, `decision`, `dissent` and `open_questions`.
+
+Full proposals stay in the workflow record.
+
+**Hook (`on_run_entry.py`, `on_verdict.py`, `lib/council.py`).**
+- **At launch:** `PreToolUse(Workflow)` validates the args and refuses the launch (exit 2) on any error. It records `pending_council = {tool_use_id, seed, seats, original_task, decisions}`.
+- **Outside a pattern run:** `council` opens an ephemeral run, like `verify` and `review` (ADR-0008). The run ends when its notification arrives.
+- **At the notification** (matching `tool_use_id`, status `completed`):
+  - The hook recomputes the label mapping from the recorded seed and the proposing seats.
+  - It re-validates every ballot with the same rules.
+  - It recomputes the Borda scores, the winner and `tie_break`.
+
+  If they match the reported ones, it records `run.council = {status: decided, winner, scores, tie_break, invalid_ballots, decision, dissent, open_questions, original_task}`.
+  - It writes the artifact `.team/runs/artifacts/<run_id>/council.decided.tie-<none|first_places|seed>.json`. The name says the outcome, so a `files` grader can read it (as in ADR-0003).
+  - It also builds the exact `<decisions>…</decisions>` block: the previous `decisions` plus the council's decision. It stores the block as `run.council.decisions_block` and returns it in `additionalContext`, so the lead copies it instead of retyping it. Pattern 7 then requires that block verbatim in every later handoff (ADR-0007).
+- **On any mismatch**, a ballot that names the voter's own label, or an off-schema result: `status: rejected` with the reason, and **no decision is recorded**.
+
+Default is the light council: 3 seats, so 3 proposals + 3 ballots + 1 synthesis = 7 agent calls (SCOPE.md §2).
 
 ## Enforcement
-- Anonymization, shuffling and the tally are workflow code; no agent relays or paraphrases proposals (the failure seen in T4).
-- **Self-votes are excluded from the tally** in code: the workflow knows the label → seat mapping and drops each seat's vote for its own proposal (CLAUDE.md rule 8).
-- The common output schema strips free-form preambles and signatures.
+- Anonymization, shuffling, rotation, ballot validation and the tally are workflow code. No agent relays or paraphrases proposals, which was the failure seen in T4.
+- **The own proposal is excluded twice in code:**
+  - it is never on the voter's ballot;
+  - a ballot that names it is invalid, in the workflow and again in the hook.
+
+  This is CLAUDE.md rule 8.
+- **The winner is re-counted by the hook** from the ballots and the seed it recorded at launch, never taken from the workflow's word. Only `on_verdict.py` writes `run.council` (CLAUDE.md rule 2).
+- The common output schema, the per-field caps and the redaction strip free-form preambles, signatures and self-identification.
+- All gates are no-ops outside an active run (ADR-0008).
+
+## Guarantees
+Each guarantee with the test that exercises it in the positive and in the negative (ADR-0010). Workflow tests run `council.js` under Node with a stubbed `agent()`, like `test_best_of_n_workflow.py`. Hook tests use synthetic notifications.
+
+| # | Guarantee | Positive | Negative |
+|---|---|---|---|
+| G1 | Voters are blind to authorship and judge without a stance | `test_council_workflow.py`: vote prompts carry only the task, the ballot instructions, labels and the proposal fields | A proposal that says "As Opus…" or names a stance reaches the voters as `[redacted]`. No vote prompt contains a model name, and no vote prompt contains any seat's stance text (its own included) |
+| G2 | Labels and order are seeded | The same seed gives the same labels and order (and the Python port in `lib/council.py` agrees with the JS) | Another seed gives another assignment. Two voters never see the same order when there are 3 or more proposals |
+| G3 | No seat votes for itself | `test_council_workflow.py`: each voter's ballot lists exactly the other labels | `test_council.py`: a ballot that contains the voter's own label is invalid, a reported winner that differs from the hook's re-count is `rejected`, and nothing is recorded |
+| G4 | Ties are broken deterministically and visibly | A tie at the top gives `tie_break: first_places` or `seed`, and the same winner for the same seed | A unique top score gives `tie_break: none` |
+| G5 | Only the hook records a decision, from the matching notification | A valid notification yields `run.council.status: decided`, the artifact, and the `<decisions>` block in `additionalContext` | A notification with another `tool_use_id`, status `failed`, an off-schema result or fewer than 2 valid ballots records no decision |
+
+End to end: the `council-mechanics` eval (launch, notification bound to its id, `council.decided.*` artifact).
 
 ## MAST failure modes addressed
-- FM-2.5 Ignored other agent's input: every seat must rank every proposal.
-- FM-3.3 Incorrect verification: self-preference bias is removed by blindness and self-vote exclusion.
+- FM-2.5 Ignored other agent's input: every voter must rank every other proposal, or its ballot is invalid.
+- FM-3.3 Incorrect verification: self-preference bias is removed by blindness and the double self-exclusion. Position bias is spread by rotation.
 - FM-2.2 Fail to ask for clarification: the synthesizer reports dissent and open questions instead of hiding them.
 
 ## Evidence
-teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindness depended on the lead and was weak — it relabeled proposals but kept recognizable details. Only c-fable ranked itself first; proposal B won with or without self-votes. Conclusion: move the council to a workflow.
+teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindness depended on the lead and was weak. The lead relabeled the proposals but kept recognizable details. Only c-fable ranked itself first. Proposal B won with or without self-votes. Conclusion: move the council to a workflow.
+
+M3 results: pending (`council-mechanics`, `council-quality` calibration).
 
 ## Consequences
-- Cost: ~3 calls per phase in light mode; more seats raise cost linearly.
-- Residual leak: a seat may still recognize its own idea by content. Self-vote exclusion neutralizes that for the tally.
-- Does not depend on agent teams; fully covered by `claude plugin eval` (ADR-0009).
+- **Cost:** 7 calls in the light default (one of them opus/high). Every extra seat adds one proposal and one ballot.
+- **Residual leak: recognizing an idea by its content.** A voter may still recognize the line of thinking of its own stance in another proposal. It cannot recognize its own proposal, which is never on its ballot.
+- **Residual risk: ballots are agent output.** The hook re-counts them but cannot prove that a ballot came from the seat it is attributed to. This is the same limit as the Best of N evaluator reports (ADR-0003).
+- **Residual risk: the synthesizer's fidelity.** That the decision follows the winning proposal is asked in the prompt, not checked by code. The winner, scores and tie-break that sit next to the decision in the run state and in `COORDINATOR.md` (ADR-0007) make a drift visible to the human.
+- **A failed council leaves no decision.** `rejected` and `no_quorum` record nothing in `run.council.decision` and return no `<decisions>` block. Pattern 7's "second council" gate (S3, ADR-0007) applies only after a **decided** council. After `rejected` or `no_quorum` the lead may launch the council again, up to `max_rounds` (`plugin/hooks/config.json`) council attempts per run. To be implemented in PR 2 with the Pattern 7 gates.
+- **With 3 seats, ties are frequent.** A voter ranks only 2 proposals, so `tie_break` is recorded and shown, never hidden.
+- **Agent definitions.** `council-seat` sets no model, so each call's `model` applies. Whether `opus` overrides a plugin agent's model inside a workflow is checked in the `council-mechanics` trace.
+- Does not depend on agent teams. `claude plugin eval` covers it fully (ADR-0009).
