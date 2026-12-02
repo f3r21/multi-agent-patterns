@@ -10,13 +10,14 @@ import shutil
 import time
 
 from lib import council
+from lib import super_team
 
 KINDS = ("answer", "question")
 MAX_NOTES, MAX_NOTE_CHARS = 20, 500
 FILE = "COORDINATOR.md"
 BAD_LANES = ("rejected", "conflict", "invalid")
 BAD_LANES_RUN = ("main_tree_modified", "not_completed")
-DONE_LANES = ("applied", "unchanged")
+DONE_LANES = ("applied", "unchanged", "completed")
 
 
 def note_problem(run, kind, text):
@@ -94,7 +95,8 @@ def status(run, current, max_rounds):
 
 
 def _lane_status(run, name):
-    return (((run.get("lanes") or {}).get("lanes") or {}).get(name) or {}).get("status") or "spawned"
+    """The lanes workflow's record for a workflow lane; for a team lane, the progress of its [IMPL] tasks."""
+    return (((run.get("lanes") or {}).get("lanes") or {}).get(name) or {}).get("status") or super_team.lane_progress(run, name)
 
 
 def _diff(record, current):
@@ -104,6 +106,16 @@ def _diff(record, current):
 
 def _check(done, text):
     return ("- [x] " if done else "- [ ] ") + text
+
+
+def sandbox_line(run):
+    """The run-start sandbox check (lib/sandbox_check.py), in one escaped line; None if the run has no record."""
+    check = run.get("sandbox")
+    if not check:
+        return None
+    if check.get("ok"):
+        return "Sandbox: protected"
+    return "Sandbox: not protected ({})".format(_md("; ".join(check.get("missing") or [])))
 
 
 def render(run, current, max_rounds):
@@ -120,6 +132,8 @@ def render(run, current, max_rounds):
            "- Date: {} (UTC)".format(date)]
     if run.get("base_sha"):
         out.append("- Verdicts cover: `{}`..working tree (every commit of the run included)".format(run["base_sha"][:12]))
+    if sandbox_line(run):
+        out.append("- " + sandbox_line(run))
     out += ["", "## Status", "", "**{}**".format(state)]
     out += [""] + ["- {}".format(r) for r in reasons] if reasons else []
     out += ["", "## Original task", "", _fence(run.get("original_task") or "(no council was launched)")]

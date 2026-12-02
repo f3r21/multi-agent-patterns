@@ -445,3 +445,119 @@ class HeadScopeTest(HookTestCase):
         self.assertExit(self.verify(diff_base="a" * 40), 2)
         self.start_run(pattern="parallel-lanes")
         self.assertExit(self.verify(diff_base="a" * 40), 2)
+
+
+class LaneProgressTest(SuperTeamCase):
+    """Team lanes in COORDINATOR.md: a lane is completed once every [IMPL] task recorded for it has passed
+    TaskCompleted. The lane is the completer (teammate_name) when it is a lane, otherwise the owner the lead
+    set with TaskUpdate, since in team mode the lead usually completes the lanes' tasks (M3 layer (c) run)."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_council()
+        self.set_run(owners={"lane-a": ["textkit/slug.py"], "lane-b": ["textkit/counts.py"]})
+        self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
+
+    def approve(self):
+        sha = diff_hash(self.root)
+        self.set_run(verdict={"verdict": "PASS", "findings": [], "diff_sha": sha, "wf_run_id": "wf_pass"},
+                     review={"verdict": "APPROVE", "findings": [], "diff_sha": sha})
+        self.write_journal("wf_pass")
+
+    def create(self, task_id, subject="[IMPL] Implement slugify"):
+        p = self.payload("taskcreated_missing_original_task", task_id=task_id, task_subject=subject,
+                         task_description=LANE_PROMPT.format(TASK, BODY))
+        self.assertExit(self.run_hook("gate_handoff.py", p), 0)
+
+    def assign(self, task_id, owner):
+        p = self.payload("pretooluse_taskupdate_owner")
+        p["tool_input"] = {"taskId": task_id, "owner": owner}
+        self.assertExit(self.run_hook("on_task_update.py", p), 0)
+
+    def complete(self, task_id, teammate=None, subject="[IMPL] Implement slugify"):
+        p = self.payload("taskcompleted_impl", task_id=task_id, task_subject=subject,
+                         transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl"))
+        if teammate is None:
+            p.pop("teammate_name")
+            p.pop("agent_id")
+            p.pop("agent_type")
+        else:
+            p["teammate_name"] = teammate
+        return self.run_hook("gate_task_completed.py", p)
+
+    def lane(self, name):
+        from lib import super_team
+        return super_team.lane_progress(self.run_state(), name)
+
+    def test_a_lane_with_two_tasks_is_in_progress_until_both_complete(self):
+        self.approve()
+        for task_id in ("1", "2"):
+            self.create(task_id)
+            self.assign(task_id, "lane-a")
+        self.assertEqual(self.lane("lane-a"), "in progress")
+        self.assertExit(self.complete("1"), 0)
+        self.assertEqual(self.lane("lane-a"), "in progress")
+        self.assertExit(self.complete("2"), 0)
+        self.assertEqual(self.lane("lane-a"), "completed")
+        self.assertEqual(self.lane("lane-b"), "spawned")
+
+    def test_a_task_completed_by_the_lead_marks_its_owner_lane(self):
+        self.approve()
+        self.create("1")
+        self.assign("1", "lane-a")
+        self.assertExit(self.complete("1", teammate=None), 0)
+        self.assertEqual(self.lane("lane-a"), "completed")
+
+    def test_a_task_completed_by_a_lane_teammate_marks_that_lane_without_an_owner_record(self):
+        self.approve()
+        self.create("1")
+        self.assertExit(self.complete("1", teammate="lane-b"), 0)
+        self.assertEqual(self.lane("lane-b"), "completed")
+
+    def test_the_render_lists_a_completed_lane_as_done(self):
+        from lib import coordinator
+        self.approve()
+        self.create("1")
+        self.assign("1", "lane-a")
+        self.assertExit(self.complete("1"), 0)
+        out = coordinator.render(self.run_state(), diff_hash(self.root), rs.config()["max_rounds"])
+        done = out.split("### Done")[1].split("### In Progress")[0]
+        self.assertIn("- [x] Lane `lane-a`: completed", done)
+        self.assertIn("| lane-a | textkit/slug.py | completed |", out)
+        self.assertIn("- [ ] Lane `lane-b`: spawned", out)
+
+    def test_a_blocked_completion_records_nothing(self):
+        self.create("1")
+        self.assign("1", "lane-a")
+        self.assertExit(self.complete("1"), 2)  # no PASS yet
+        self.assertEqual(self.lane("lane-a"), "in progress")
+
+    def test_tasks_that_are_not_impl_or_owners_that_are_not_lanes_record_nothing(self):
+        self.approve()
+        self.create("1", subject="Write the notes")
+        self.assign("1", "lane-a")
+        self.create("2")
+        self.assign("2", "team-lead")
+        self.assertExit(self.complete("1", subject="Write the notes"), 0)
+        self.assertExit(self.complete("2"), 0)
+        self.assertEqual(self.run_state().get("lane_tasks") or {}, {"2": {"lane": None, "done": True}})
+        self.assertEqual((self.lane("lane-a"), self.lane("lane-b")), ("spawned", "spawned"))
+
+
+class LaneProgressScopeTest(LaneProgressTest):
+    """R: outside a super-team run the task hooks record nothing."""
+    pattern = "parallel-lanes"
+
+    def test_nothing_is_recorded(self):
+        self.approve()
+        self.create("1")
+        self.assign("1", "lane-a")
+        self.assertExit(self.complete("1"), 0)
+        self.assertNotIn("lane_tasks", self.run_state())
+
+    test_a_lane_with_two_tasks_is_in_progress_until_both_complete = None
+    test_a_task_completed_by_the_lead_marks_its_owner_lane = None
+    test_a_task_completed_by_a_lane_teammate_marks_that_lane_without_an_owner_record = None
+    test_the_render_lists_a_completed_lane_as_done = None
+    test_a_blocked_completion_records_nothing = None
+    test_tasks_that_are_not_impl_or_owners_that_are_not_lanes_record_nothing = None

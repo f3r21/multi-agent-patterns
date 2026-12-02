@@ -6,7 +6,10 @@ prototypes/teams-lab/hooks/gate_task_completed.py.
 
 Pattern 2 backstop (ADR-0002): when the run has lanes, any task completes only if every changed
 file belongs to some lane, whatever tool changed it (Bash writes bypass the Edit/Write gate). In a
-shared tree git cannot say which lane changed a file, so this is a union check."""
+shared tree git cannot say which lane changed a file, so this is a union check.
+
+Pattern 7 (ADR-0007): in a super-team run an [IMPL] task also needs a review APPROVE; once every gate passed,
+the task is marked done for its lane (lib/super_team.py complete_task), which COORDINATOR.md renders."""
 import os
 import sys
 
@@ -46,3 +49,9 @@ if super_team.active(run):
     problem = super_team.review_problem(run, current)
     if problem:
         rs.block(problem)
+    # Every gate passed: record the task for its lane's progress in COORDINATOR.md (lib/super_team.py).
+    try:
+        rs.update(rs.project_root(payload), payload["session_id"],
+                  lambda r: super_team.complete_task(r, payload.get("task_id"), payload.get("teammate_name")))
+    except rs.StateError as e:
+        rs.block(str(e))

@@ -18,7 +18,7 @@ whose files are disjoint. Otherwise do the work yourself, or use only the step y
 verify or review).
 
 ## Sandbox
-The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbox stops Bash from writing it. At run start a hook checks the project settings and tells the user if the run is not protected. The recommended `.claude/settings.json`: `{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "filesystem": {"denyWrite": [".team", ".claude/settings.json", ".claude/settings.local.json"]}}}`, with no `excludedCommands`. Do not change these settings yourself during a run; the hooks block it.
+The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbox stops Bash from writing it. At run start a hook checks the project settings and tells the user if the run is not protected, again at the next prompt, and in `COORDINATOR.md`. The recommended `.claude/settings.json`: `{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "filesystem": {"denyWrite": [".team", ".claude/settings.json", ".claude/settings.local.json"]}}}`, with no `excludedCommands`. Do not change these settings yourself during a run; the hooks block it.
 
 ## Rules enforced in this run
 - **Council first.** No lane (a spawn with `<lane_scope>`, or the `lanes` workflow) starts before the
@@ -29,6 +29,9 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
   spawn, paste the block as given. In the `args.decisions` of `lanes`, `verify` and `review`, pass the text
   **between** its tags (the workflows add the tags). You may add lines before or after it, never inside it.
 - **Handoffs carry the task.** Every handoff also includes `<original_task>` with the user's request, verbatim.
+  `original_task` is only the work the user asked for. Leave out anything in the user's message about how to
+  run this pattern, the plugin, or a test of it: lanes, verifiers and reviewers judge the code against this
+  text, and it is the *Original task* of `COORDINATOR.md`. No hook can check this; it is on you.
 - **Each lane owns its files**, as in Pattern 2: scopes must be disjoint, and nothing outside the lanes changes.
 - **`[IMPL]` tasks close only with a verifier PASS and a review APPROVE, both for the current diff of the
   whole run.** The run's diff starts at the base commit the hook gave you when the run opened, and includes

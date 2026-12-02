@@ -22,6 +22,15 @@ def write_coordinator(root, run):
     return coordinator.write(root, run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
 
 
+def coordinator_status(root, run):
+    """The status COORDINATOR.md would have now, with its reasons, one per line."""
+    state, reasons = coordinator.status(run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
+    lines = ["COORDINATOR status: {}".format(state)]
+    if coordinator.sandbox_line(run):
+        lines.append(coordinator.sandbox_line(run))
+    return "\n".join(lines + ["- {}".format(r) for r in reasons])
+
+
 def add_note(run, kind, text):
     if not rs.is_live(run):
         raise rs.StateError("no active run for this session")
@@ -40,7 +49,8 @@ def main(argv=None):
     p_adopt = sub.add_parser("adopt", help="re-key a parent session's active run to this (forked) session")
     p_adopt.add_argument("--session", required=True)
     p_adopt.add_argument("--from", dest="parent", required=True)
-    p_status = sub.add_parser("status", help="print this session's run state")
+    p_status = sub.add_parser("status", help="print this session's run state (in a super-team run, first the "
+                                             "status COORDINATOR.md would have now)")
     p_status.add_argument("--session", required=True)
     p_note = sub.add_parser("note", help="add an answer or an open question to this super-team run's COORDINATOR.md")
     p_note.add_argument("--session", required=True)
@@ -57,6 +67,8 @@ def main(argv=None):
                 args.session, " Removed {} worktree(s) of a launch that never reported.".format(len(removed)) if removed else ""))
             if super_team.active(run):
                 print("Wrote {}.".format(write_coordinator(root, run)))
+                if coordinator.sandbox_line(run):
+                    print(coordinator.sandbox_line(run))
         elif args.cmd == "note":
             rs.update(root, args.session, lambda r: add_note(r, args.kind, args.text))
             print("Note recorded ({}).".format(args.kind))
@@ -64,7 +76,10 @@ def main(argv=None):
             run = rs.adopt(root, args.session, args.parent)
             print("Session {} adopted run {} from {}.".format(args.session, run["run_id"], args.parent))
         else:
-            print(json.dumps(rs.load_run(root, args.session), indent=2, sort_keys=True))
+            run = rs.load_run(root, args.session)
+            if super_team.active(run):
+                print(coordinator_status(root, run))
+            print(json.dumps(run, indent=2, sort_keys=True))
     except rs.StateError as e:
         print("run_ctl: {}".format(e), file=sys.stderr)
         return 1

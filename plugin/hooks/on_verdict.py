@@ -14,7 +14,11 @@ The result is read from the workflow record first, <dir of transcript_path>/<ses
 path comes from the payload and pending_*, never from the notification text. The notification is only
 the fallback, for two reasons: it cuts <result> at about 8000 characters (v2.1.333), and it escapes
 < and > inside it as &lt; and &gt; (council-mechanics run 3: a 1200-character decision arrived as 1206).
-The fallback undoes that escaping before parsing."""
+The fallback undoes that escaping before parsing.
+
+Every prompt (not only notifications): the first one in a run that the sandbox does not protect repeats the
+run-start sandbox warning as systemMessage, for the user only. The run-start copy is drawn under the tool call
+that opened the run, where it is easy to miss (M3 layer (c) run)."""
 import json
 import os
 import re
@@ -26,6 +30,7 @@ from lib.diff_hash import diff_hash  # noqa: E402
 from lib import best_of_n as bon  # noqa: E402
 from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
+from lib import sandbox_check  # noqa: E402
 from lib import super_team  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
@@ -179,19 +184,43 @@ def finding_line(f):
     return line + (" (file:line not found in the repo)" if f.get("path_invalid") else "")
 
 
+def sandbox_reminder(payload):
+    """The run-start sandbox warning, once per run, or None. Never blocks: a prompt that is not a notification
+    must behave as it does outside a run, so unreadable state only skips the reminder."""
+    try:
+        run = rs.active_run(payload) if payload.get("session_id") else None
+        check = (run or {}).get("sandbox") or {}
+        if check.get("ok") is not False or run.get("sandbox_reminded"):
+            return None
+        rs.update(rs.project_root(payload), payload["session_id"], lambda r: r.update(sandbox_reminded=True))
+    except rs.StateError:
+        return None
+    return sandbox_check.message(check, check.get("mode") or "warn")
+
+
+def emit(message):
+    rs.emit_context("UserPromptSubmit", message, system_message=reminder)
+
+
+def done():
+    emit(None)
+    sys.exit(0)
+
+
 payload = rs.read_payload()
+reminder = sandbox_reminder(payload)
 prompt = payload.get("prompt") or ""
 if "<task-notification>" not in prompt:
-    sys.exit(0)
+    done()
 run = rs.guarded_run(payload) or {}
 tool_use_id = tag(prompt, "tool-use-id")
 kind = next((k for k in rs.EPHEMERAL
              if tool_use_id and (run.get("pending_" + k) or {}).get("tool_use_id") == tool_use_id), None)
 if kind is None:
-    sys.exit(0)
+    done()
 pending = run["pending_" + kind]
 if pending.get("task_id") and tag(prompt, "task-id") != pending.get("task_id"):
-    sys.exit(0)
+    done()
 
 root, sid = rs.project_root(payload), payload["session_id"]
 max_rounds = rs.config()["max_rounds"]
@@ -226,7 +255,7 @@ if kind == council.NAME:
         rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(council=record)))
     except rs.StateError as e:
         rs.block(str(e))
-    rs.emit_context("UserPromptSubmit", message)
+    emit(message)
     sys.exit(0)
 
 if kind in rs.WORKTREE_WORKFLOWS:
@@ -247,7 +276,7 @@ if kind in rs.WORKTREE_WORKFLOWS:
         rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(updates)))
     except rs.StateError as e:
         rs.block(str(e))
-    rs.emit_context("UserPromptSubmit", message)
+    emit(message)
     sys.exit(0)
 
 current = diff_hash(root, super_team.diff_base(run))
@@ -318,4 +347,4 @@ elif record is not None:
         message += " Findings: " + "; ".join(finding_line(f) for f in record["findings"])
     if super_team.active(updated) and record["verdict"] == "CHANGES_REQUESTED":
         message += " " + super_team.loop_message(updated["loop_iterations"], max_rounds)
-rs.emit_context("UserPromptSubmit", message)
+emit(message)

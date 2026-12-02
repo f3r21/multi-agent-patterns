@@ -142,3 +142,41 @@ def workflow_problem(run, name, args, max_rounds):
     if name in DECISIONS_ARG:
         return decisions_problem(run, [args.get("decisions")])
     return None
+
+
+# Team lanes (COORDINATOR.md): run["lane_tasks"] = {task_id: {"lane": name or None, "done": bool}}, written only by
+# hooks. In team mode the lead usually completes the lanes' tasks, and TaskCompleted names the completer, not the
+# task's owner, so the owner the lead sets with TaskUpdate is recorded too (M3 layer (c) run).
+IMPL = "[IMPL]"
+
+
+def _lane_tasks(run):
+    return run.setdefault("lane_tasks", {})
+
+
+def note_impl_task(run, task_id):
+    """TaskCreated: register an [IMPL] task, with no lane yet."""
+    _lane_tasks(run).setdefault(str(task_id), {"lane": None, "done": False})
+
+
+def assign_task(run, task_id, owner):
+    """PreToolUse(TaskUpdate): a registered [IMPL] task given to a lane belongs to that lane."""
+    task = (run.get("lane_tasks") or {}).get(str(task_id))
+    if task is not None and owner in (run.get("owners") or {}):
+        task["lane"] = owner
+
+
+def complete_task(run, task_id, teammate):
+    """TaskCompleted, after every gate passed: the completer's lane if it is a lane, else the recorded owner."""
+    task = _lane_tasks(run).setdefault(str(task_id), {"lane": None, "done": False})
+    if teammate in (run.get("owners") or {}):
+        task["lane"] = teammate
+    task["done"] = True
+
+
+def lane_progress(run, name):
+    """completed once every [IMPL] task recorded for the lane is done; in progress while any is open."""
+    tasks = [t for t in ((run or {}).get("lane_tasks") or {}).values() if t.get("lane") == name]
+    if not tasks:
+        return "spawned"
+    return "completed" if all(t.get("done") for t in tasks) else "in progress"

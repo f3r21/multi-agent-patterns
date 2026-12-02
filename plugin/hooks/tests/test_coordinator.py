@@ -1,6 +1,7 @@
 """COORDINATOR.md (ADR-0007): facts rendered by the hooks from the run state, notes added by the lead with
 run_ctl note, and a computed status. Status and render are checked on run states built here; notes and the
 files written at run end go through run_ctl.py and on_session_end.py as subprocesses."""
+import json
 import os
 import subprocess
 import sys
@@ -125,6 +126,13 @@ class RenderTest(HookTestCase):
         out = self.render(shipped_run(base_sha="b" * 40))
         self.assertIn("- Verdicts cover: `bbbbbbbbbbbb`..working tree (every commit of the run included)", out.split("\n"))
 
+    def test_the_header_names_the_sandbox_state_escaped(self):
+        unprotected = {"ok": False, "mode": "warn", "missing": ["sandbox.enabled is not true", "a <b> | c"]}
+        lines = self.render(shipped_run(sandbox=unprotected)).split("\n")
+        self.assertIn("- Sandbox: not protected (sandbox.enabled is not true; a &lt;b&gt; \\| c)", lines)
+        self.assertIn("- Sandbox: protected", self.render(shipped_run(sandbox={"ok": True, "missing": []})).split("\n"))
+        self.assertFalse([l for l in self.render(shipped_run()).split("\n") if l.startswith("- Sandbox")])
+
     def test_the_original_task_fence_is_longer_than_any_backtick_run_inside_it(self):
         out = self.render(shipped_run(original_task="Use ```` fences ```` here."))
         self.assertIn("`````\nUse ```` fences ```` here.\n`````", out)
@@ -171,6 +179,41 @@ class NoteTest(RunCtlCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("super-team", r.stderr)
         self.assertEqual(self.note("x").returncode, 1)
+
+
+class StatusCommandTest(RunCtlCase):
+    """run_ctl status prints the status COORDINATOR.md would have now, then the run state (M3 layer (c) run)."""
+
+    def status_lines(self):
+        r = self.run_ctl("status", "--session", S1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split("\n")
+
+    def test_a_super_team_run_prints_the_computed_status_and_its_reasons(self):
+        self.start_run(pattern="super-team")
+        lines = self.status_lines()
+        self.assertEqual(lines[0], "COORDINATOR status: IN PROGRESS")
+        self.assertIn("- no decided council", lines)
+        self.assertIn("- no verifier PASS for the current diff", lines)
+
+    def test_a_lead_question_gives_needs_human_review(self):
+        self.start_run(pattern="super-team")
+        self.assertEqual(self.note("Is 128 enough?").returncode, 0)
+        lines = self.status_lines()
+        self.assertEqual(lines[0], "COORDINATOR status: NEEDS HUMAN REVIEW")
+        self.assertIn("- 1 open question(s)", lines)
+
+    def test_status_and_end_print_the_sandbox_state(self):
+        self.start_run(pattern="super-team")
+        rs.update(self.root, S1, lambda r: r.update(sandbox={"ok": False, "mode": "warn", "missing": ["x is off"]}))
+        self.assertEqual(self.status_lines()[1], "Sandbox: not protected (x is off)")
+        r = self.run_ctl("end", "--session", S1)
+        self.assertIn("Sandbox: not protected (x is off)", r.stdout.split("\n"))
+
+    def test_other_runs_print_only_the_run_state(self):
+        self.start_run(pattern="parallel-lanes")
+        r = self.run_ctl("status", "--session", S1)
+        self.assertEqual(json.loads(r.stdout)["pattern"], "parallel-lanes")
 
 
 class WriteAtEndTest(RunCtlCase):

@@ -38,6 +38,13 @@ if super_team.active(run):
     if problem:
         rs.block("the {}: {}".format(what, problem))
 if payload.get("hook_event_name") == "TaskCreated":
+    if super_team.active(run) and super_team.IMPL in (payload.get("task_subject") or "") and payload.get("task_id"):
+        # Register the [IMPL] task for the lanes' progress in COORDINATOR.md (lib/super_team.py).
+        try:
+            rs.update(rs.project_root(payload), payload["session_id"],
+                      lambda r: super_team.note_impl_task(r, payload["task_id"]))
+        except rs.StateError as e:
+            rs.block(str(e))
     sys.exit(0)
 name, scope = tool_input.get("name"), ownership.parse_scope(text)
 if not name or scope is None:
