@@ -30,7 +30,9 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
   **between** its tags (the workflows add the tags). You may add lines before or after it, never inside it.
 - **Handoffs carry the task.** Every handoff also includes `<original_task>` with the user's request, verbatim.
 - **Each lane owns its files**, as in Pattern 2: scopes must be disjoint, and nothing outside the lanes changes.
-- **`[IMPL]` tasks close only with a verifier PASS and a review APPROVE, both for the current diff.**
+- **`[IMPL]` tasks close only with a verifier PASS and a review APPROVE, both for the current diff of the
+  whole run.** The run's diff starts at the base commit the hook gave you when the run opened, and includes
+  every commit made since, so commits between rounds never hide earlier rounds from verify or review.
 - **The loop has a cap.** Each review `CHANGES_REQUESTED` counts one loop. At `max_rounds` (3) no new lanes
   start: stop and escalate to the human. Do not fix the code yourself to get past the cap; the run's status
   says `NEEDS HUMAN REVIEW` either way.
@@ -50,14 +52,16 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
      Launch the workflow `multi-agent-patterns:lanes` with args `{"original_task": …, "decisions": <the text
      between the tags>, "base_sha": "<git rev-parse HEAD>", "lanes": [{"name", "scope": [...], "task"}, …]}`
      and do not edit anything until its result arrives. The hook applies the lanes that stayed in scope.
-3. **Verify.** Launch `multi-agent-patterns:verify` with `{"original_task": …, "decisions": …}`. On FAIL,
+3. **Verify.** Launch `multi-agent-patterns:verify` with `{"original_task": …, "decisions": …,
+   "diff_base": "<the run's base commit>"}`; the hook refuses it without that exact `diff_base`. On FAIL,
    have the lanes fix the findings (step 2) and verify again with a fresh verifier.
-4. **Review.** On PASS, launch `multi-agent-patterns:review` with `{"original_task": …, "decisions": …}` and
-   wait for it. Do not edit while it runs.
+4. **Review.** On PASS, launch `multi-agent-patterns:review` with `{"original_task": …, "decisions": …,
+   "diff_base": "<the run's base commit>"}` and wait for it. Do not edit while it runs.
    - **APPROVE:** complete the `[IMPL]` tasks, if any, and go to step 5.
    - **CHANGES_REQUESTED:** back to step 2 with the findings as the new lanes' tasks. You may add the fixes
      to decide as lines after the council's block. In workflow mode, commit the applied lanes first
-     (`git add -A && git commit -m "super-team round <n>"`) and pass the new HEAD as `base_sha`.
+     (`git add -A && git commit -m "super-team round <n>"`) and pass the new HEAD as the lanes' `base_sha`.
+     Keep the run's base commit as `diff_base` for verify and review: they still cover every round.
    - At the cap the hook tells you to stop: go to step 5 and tell the user what is still open.
 5. **Notes.** For anything the user must know or decide, add a note, one line each:
    `python3 <plugin>/hooks/run_ctl.py note --session <id> --kind question --text "<open question>"`, or

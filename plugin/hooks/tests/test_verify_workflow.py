@@ -20,6 +20,12 @@ run(stub.args, async () => stub.result, () => {}, () => {})
   .catch(e => { console.log(JSON.stringify({ error: e.message })) })
 """
 
+# Same, but agent() records each prompt (ADR-0007: the diff base the verifier is told to read).
+PROMPT_HARNESS = HARNESS.replace("run(stub.args, async () => stub.result,",
+                                 "const prompts = []\nrun(stub.args, async p => { prompts.push(p); return stub.result },").replace(
+    "console.log(JSON.stringify(r))", "console.log(JSON.stringify({ result: r, prompts }))")
+BASE = "b" * 40
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class VerifyWorkflowTest(unittest.TestCase):
@@ -60,3 +66,24 @@ class VerifyWorkflowTest(unittest.TestCase):
         out = self.run_workflow({"verdict": "PASS", "findings": raw})
         self.assertEqual(len(out["findings"][0]["issue"]), 400)
         self.assertEqual(out["findings"], clipped_findings(raw))
+
+    def prompts(self, args):
+        stub = json.dumps({"args": args, "result": {"verdict": "PASS", "findings": []}})
+        out = subprocess.run(["node", "-e", PROMPT_HARNESS, VERIFY_JS, stub], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_the_verifier_reads_the_diff_against_head_by_default(self):
+        prompt = self.prompts(self.ARGS)["prompts"][0]
+        self.assertIn("`git diff HEAD`", prompt)
+
+    def test_a_diff_base_makes_the_verifier_read_the_whole_run(self):
+        """ADR-0007: in a super-team run the change is base_sha..working tree, commits between rounds included."""
+        prompt = self.prompts(dict(self.ARGS, diff_base=BASE))["prompts"][0]
+        self.assertIn("`git diff {}`".format(BASE), prompt)
+        self.assertNotIn("git diff HEAD", prompt)
+
+    def test_a_diff_base_that_is_not_a_full_sha_refuses_to_run(self):
+        for bad in ("HEAD~1", "b" * 12, 7):
+            with self.subTest(bad=bad):
+                self.assertIn("diff_base", self.prompts(dict(self.ARGS, diff_base=bad))["error"])
+

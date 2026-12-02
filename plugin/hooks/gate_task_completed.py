@@ -31,7 +31,7 @@ if owners:
 if "[IMPL]" not in (payload.get("task_subject") or ""):
     sys.exit(0)
 verdict = run.get("verdict") or {}
-current = diff_hash(rs.project_root(payload))
+current = diff_hash(rs.project_root(payload), super_team.diff_base(run))
 if verdict.get("verdict") != "PASS":
     rs.block("[IMPL] tasks need a verifier PASS before completion. Launch a fresh "
              "multi-agent-patterns:verify workflow and fix its findings.")

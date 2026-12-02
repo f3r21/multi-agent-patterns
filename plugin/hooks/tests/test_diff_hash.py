@@ -61,3 +61,36 @@ class CoordinatorFileTest(HookTestCase):
         base = diff_hash(self.root)
         self.write("docs/COORDINATOR.md", "x\n")
         self.assertNotEqual(diff_hash(self.root), base)
+
+
+class DiffBaseTest(HookTestCase):
+    """ADR-0007: a super-team run binds verdicts to base_sha..working tree, commits between rounds included."""
+
+    def commit(self, message):
+        subprocess.run(GIT + ["add", "-A"], cwd=self.root, check=True)
+        subprocess.run(GIT + ["commit", "-q", "-m", message], cwd=self.root, check=True)
+
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+
+    def test_without_a_base_the_hash_is_the_diff_against_head(self):
+        self.assertEqual(diff_hash(self.root, "HEAD"), diff_hash(self.root))
+
+    def test_a_commit_after_the_base_stays_in_the_base_hash_but_leaves_the_head_hash(self):
+        base = self.head()
+        self.write("textkit/slug.py", "def slugify(text):\n    return 'round 1 bug'\n")
+        self.commit("round 1")
+        self.write("textkit/counts.py", "def word_freq(text):\n    return {}\n")
+        clean_head = diff_hash(self.root)
+        with_base = diff_hash(self.root, base)
+        self.assertNotEqual(with_base, clean_head)
+        # Undoing round 1's committed change changes the base hash, but not the HEAD (last delta) hash.
+        self.write("textkit/slug.py", "def slugify(text):\n    return text\n")
+        subprocess.run(GIT + ["commit", "-q", "-am", "revert round 1"], cwd=self.root, check=True)
+        self.write("textkit/counts.py", "def word_freq(text):\n    return {}\n")
+        self.assertNotEqual(diff_hash(self.root, base), with_base)
+
+    def test_the_base_is_part_of_the_hash(self):
+        base = self.head()
+        subprocess.run(GIT + ["commit", "-q", "--allow-empty", "-m", "empty"], cwd=self.root, check=True)
+        self.assertNotEqual(diff_hash(self.root, base), diff_hash(self.root, self.head()))

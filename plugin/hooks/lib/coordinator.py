@@ -117,7 +117,10 @@ def render(run, current, max_rounds):
 
     out = ["# COORDINATOR: {}".format(state), "",
            "- Pattern: Super Team Loop (`super-team`)", "- Run: `{}`".format(run.get("run_id")),
-           "- Date: {} (UTC)".format(date), "", "## Status", "", "**{}**".format(state)]
+           "- Date: {} (UTC)".format(date)]
+    if run.get("base_sha"):
+        out.append("- Verdicts cover: `{}`..working tree (every commit of the run included)".format(run["base_sha"][:12]))
+    out += ["", "## Status", "", "**{}**".format(state)]
     out += [""] + ["- {}".format(r) for r in reasons] if reasons else []
     out += ["", "## Original task", "", _fence(run.get("original_task") or "(no council was launched)")]
 

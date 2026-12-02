@@ -1,7 +1,7 @@
 export const meta = {
   name: 'verify',
   description: 'Pattern 1: one fresh read-only verifier judges the working-tree diff and returns a PASS/FAIL verdict as structured output',
-  whenToUse: 'After a builder finishes a round of changes. Pass args {original_task, decisions, test_command?}. Launch it with the Workflow tool so the plugin hook can bind the verdict to the diff.',
+  whenToUse: 'After a builder finishes a round of changes. Pass args {original_task, decisions, test_command?, diff_base?} (diff_base: only in a super-team run, the base commit its hook gave you). Launch it with the Workflow tool so the plugin hook can bind the verdict to the diff.',
   phases: [{ title: 'Verify' }],
 }
 
@@ -41,6 +41,14 @@ if (!args || typeof args.original_task !== 'string' || !args.original_task.trim(
   throw new Error('verify needs args.original_task: the user request, verbatim')
 }
 const decisions = typeof args.decisions === 'string' && args.decisions.trim() ? args.decisions : '(none recorded)'
+// ADR-0007: in a super-team run the change is diff_base..working tree (commits between rounds included);
+// the hook checks diff_base against the run's base_sha. Otherwise it is the working tree vs HEAD.
+if (args.diff_base !== undefined && !(typeof args.diff_base === 'string' && /^[0-9a-f]{40}$/.test(args.diff_base))) {
+  throw new Error('args.diff_base must be a full 40-character commit sha')
+}
+const base = args.diff_base || 'HEAD'
+const diffLine = `The change to check is \`git diff ${base}\` plus the untracked files in \`git status --short\`` +
+  (args.diff_base ? `: it includes every commit since ${base}, not only the uncommitted changes.` : '.')
 const testLine = args.test_command
   ? `Run the tests with: ${args.test_command}`
   : 'Run the tests the repository documents.'
@@ -49,7 +57,7 @@ const testLine = args.test_command
 phase('Verify')
 const result = await agent(
   `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n\n` +
-    `Verify the current working-tree changes against the task and decisions above. ${testLine}`,
+    `Verify the current working-tree changes against the task and decisions above. ${diffLine} ${testLine}`,
   { label: 'verifier', phase: 'Verify', agentType: 'multi-agent-patterns:verifier', schema: VERDICT_SCHEMA },
 )
 if (!result) {

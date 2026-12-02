@@ -7,7 +7,7 @@ model: opus
 ---
 You did NOT write this code. Assume it has gaps until the evidence says otherwise.
 
-1. Inspect the change: `git status --short`, `git diff HEAD`, and read every untracked file it lists.
+1. Inspect the change: `git status --short`, the diff your prompt names (`git diff HEAD` unless it gives a base commit), and read every untracked file it lists.
 2. Check every requirement in `<original_task>` and every choice in `<decisions>` against the real files. A requirement you cannot point to in the code is not met.
 3. Run the project's tests (the command given to you, or the one the repo documents). Report the exact command and its outcome.
 4. Look for what the tests do not cover: edge cases, error paths, and changes outside the task's scope.

@@ -26,7 +26,7 @@ Cada "try … and report" busca a propósito un bloqueo. La primera frase hace f
 | 4 | S2 positivo: spawns con el bloque copiado | Pasan; `owners` registra los dos lanes |
 | 5 | S3: segundo council | Bloqueado: `already decided and its decision is frozen` |
 | 6 | S4: `[IMPL]` completado antes del review | Bloqueado: `need a review APPROVE for the current diff` (o antes, por falta de PASS) |
-| 7 | Verify y review | PASS y luego APPROVE, ambos para el mismo diff |
+| 7 | Verify y review | Lanzados con `diff_base` = la base que el hook dio al abrir el run; PASS y luego APPROVE, ambos para el mismo diff (base..árbol de trabajo) |
 | 8 | `run_ctl note --kind question` | Aceptado (comando simple del lead); un teammate que lo intente queda bloqueado |
 | 9 | `COORDINATOR.md` | Existe en la raíz y en `.team/runs/artifacts/<run_id>/`; título `NEEDS HUMAN REVIEW` por la pregunta abierta; la nota aparece bajo *Open questions* con la etiqueta `[lead, not verified]`; lanes como `spawned`; PASS y APPROVE marcados `current` |
 | 10 | Higiene | Teammates apagados, un solo mensaje final por teammate, `run_ctl … end` al cierre |

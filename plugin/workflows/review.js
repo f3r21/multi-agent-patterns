@@ -1,7 +1,7 @@
 export const meta = {
   name: 'review',
   description: 'Review uncommitted code changes: security, simplicity and edge-case specialists find issues, a fresh verifier checks each one, and the result is APPROVE or CHANGES_REQUESTED',
-  whenToUse: "When asked to review, audit or check a change or diff before accepting it (e.g. 'review these changes'). Pass args {original_task: the request the change implements, verbatim, decisions?}. Launch it with the Workflow tool and wait for its result.",
+  whenToUse: "When asked to review, audit or check a change or diff before accepting it (e.g. 'review these changes'). Pass args {original_task: the request the change implements, verbatim, decisions?, diff_base?} (diff_base: only in a super-team run, the base commit its hook gave you). Launch it with the Workflow tool and wait for its result.",
   phases: [{ title: 'Find' }, { title: 'Verify' }],
 }
 
@@ -57,7 +57,15 @@ if (!args || typeof args.original_task !== 'string' || !args.original_task.trim(
   throw new Error('review needs args.original_task: the user request, verbatim')
 }
 const decisions = typeof args.decisions === 'string' && args.decisions.trim() ? args.decisions : '(none recorded)'
-const context = `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n\n`
+// ADR-0007: in a super-team run the change is diff_base..working tree (commits between rounds included);
+// the hook checks diff_base against the run's base_sha. Otherwise it is the working tree vs HEAD.
+if (args.diff_base !== undefined && !(typeof args.diff_base === 'string' && /^[0-9a-f]{40}$/.test(args.diff_base))) {
+  throw new Error('args.diff_base must be a full 40-character commit sha')
+}
+const base = args.diff_base || 'HEAD'
+const diffLine = `The change to check is \`git diff ${base}\` plus the untracked files in \`git status --short\`` +
+  (args.diff_base ? `: it includes every commit since ${base}, not only the uncommitted changes.` : '.')
+const context = `<original_task>\n${args.original_task}\n</original_task>\n<decisions>\n${decisions}\n</decisions>\n\n${diffLine}\n\n`
 
 // Counts code points, like Python's len(), so the hook could reproduce the cut.
 function clip(text, max) {

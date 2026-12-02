@@ -52,9 +52,12 @@ if short in rs.EPHEMERAL and event == "UserPromptExpansion":
 
 root, sid = rs.project_root(payload), payload.get("session_id")
 run = rs.guarded_run(payload)
-if super_team.active(run) and payload.get("tool_name") == "Workflow":
-    problem = super_team.workflow_problem(run, short, workflow_args(payload.get("tool_input") or {}),
-                                          rs.config()["max_rounds"])
+if payload.get("tool_name") == "Workflow":
+    launch_args = workflow_args(payload.get("tool_input") or {})
+    if super_team.active(run):
+        problem = super_team.workflow_problem(run, short, launch_args, rs.config()["max_rounds"])
+    else:
+        problem = super_team.diff_base_problem(run, launch_args) if short in ("verify", "review") else None
     if problem:
         rs.block("{} not launched: {}".format(short, problem))
 notes = []
@@ -113,6 +116,13 @@ try:
     elif run.get("pattern") in rs.EPHEMERAL and short not in rs.EPHEMERAL:
         # A real pattern takes over an ephemeral verify/review run.
         rs.update(root, sid, lambda r: r.update(pattern=short))
+    if short == super_team.PATTERN and (run is None or run.get("pattern") in rs.EPHEMERAL):
+        # ADR-0007: verdicts in this run are bound to base_sha..working tree, commits between rounds included.
+        base = wt.head(root)
+        rs.update(root, sid, lambda r: r.update(base_sha=base))
+        if base:
+            notes.append("Base commit for this run: {0}. Pass \"diff_base\": \"{0}\" in the args of every verify "
+                         "and review, so they cover the whole run.".format(base))
     if short == bon.GEN and pending is not None:
         # A new generate launch replaces a Best of N that never reached its select result.
         rs.update(root, sid, lambda r: bon.abandon(r).update({"pending_" + short: pending}))
@@ -122,7 +132,7 @@ try:
         if short == council.NAME and super_team.active(run):
             rs.update(root, sid, lambda r: super_team.count_council(r, pending["original_task"]))
     elif short in rs.EPHEMERAL and event == "PreToolUse":
-        sha = diff_hash(root)
+        sha = diff_hash(root, super_team.diff_base(run))
         rs.update(root, sid, lambda r: r.update({"pending_" + short: {
             "tool_use_id": payload.get("tool_use_id"), "diff_sha": sha}}))
 except rs.StateError as e:

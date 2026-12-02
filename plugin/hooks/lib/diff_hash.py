@@ -64,10 +64,15 @@ def changed_files(root):
     return sorted(set(changed))
 
 
-def diff_hash(root):
+def diff_hash(root, base="HEAD"):
+    """The hash of the change from `base` to the working tree. `base` is HEAD except in a super-team run,
+    where it is the run's base_sha, so commits made between rounds stay in the hashed change (ADR-0007).
+    A base other than HEAD is part of the hash."""
     dirs, files = _patterns()
     h = hashlib.sha256()
-    h.update(_git(root, "diff", "HEAD", "--", ".", *_pathspec(dirs, files)))
+    if base != "HEAD":
+        h.update("base:{}\0".format(base).encode())
+    h.update(_git(root, "diff", base, "--", ".", *_pathspec(dirs, files)))
     for f in sorted(_git(root, "ls-files", "--others", "--exclude-standard").decode().splitlines()):
         if _excluded(f, dirs, files):
             continue

@@ -2,6 +2,7 @@
 run's pattern is super-team. Run state is seeded the way the hooks write it; the hooks run as subprocesses."""
 import os
 import subprocess
+import sys
 
 from helpers import GIT, S1, HookTestCase, rs
 from lib import council
@@ -322,3 +323,125 @@ class EntryTest(HookTestCase):
         self.assertExit(r, 0)
         self.assertEqual(self.run_state()["pattern"], "super-team")
         self.assertIn("run_ctl.py", self.context(r))
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(self.run_state()["base_sha"], head)
+        self.assertIn('"diff_base": "{}"'.format(head), self.context(r))
+
+
+VERIFY = "multi-agent-patterns:verify"
+REVIEW = "multi-agent-patterns:review"
+PASS = '{"verdict":"PASS","findings":[]}'
+
+
+class DiffBaseTest(SuperTeamCase):
+    """ADR-0007, guarantee B: in a super-team run, the final PASS and APPROVE cover base_sha..working tree,
+    so the commits made between rounds are part of what was verified and reviewed."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_run(base_sha=self.base)
+        self.set_council()
+
+    def args(self, **extra):
+        return dict({"original_task": TASK, "decisions": BODY}, **extra)
+
+    def verify(self, **extra):
+        return self.workflow(VERIFY, self.args(**extra), tool_use_id="toolu_fixture_06")
+
+    def review(self, **extra):
+        return self.workflow(REVIEW, self.args(**extra), tool_use_id="toolu_fixture_07")
+
+    def notify(self, name, result):
+        p = self.payload(name)
+        if name == "userpromptsubmit_review_notification":
+            p["prompt"] = p["prompt"].replace(APPROVE, result)
+        r = self.run_hook("on_verdict.py", p)
+        self.assertExit(r, 0)
+        return r
+
+    def two_rounds(self):
+        """Round 1 leaves a bug and is committed (the lanes workflow needs a clean tree per round);
+        round 2 changes another file and is not committed yet."""
+        self.write("textkit/slug.py", "def slugify(text):\n    return 'round 1 bug'\n")
+        git(self.root, "commit", "-qam", "super-team round 1")
+        self.write("textkit/counts.py", "def word_freq(text):\n    return {'round': 2}\n")
+
+    def complete(self):
+        return self.run_hook("gate_task_completed.py", self.payload(
+            "taskcompleted_impl", transcript_path=os.path.join(self.projects_dir(), S1 + ".jsonl")))
+
+    def coordinator_title(self):
+        r = subprocess.run([sys.executable, rs.RUN_CTL, "--root", self.root, "end", "--session", S1],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(self.root, "COORDINATOR.md")) as f:
+            return f.readline().strip()
+
+    def test_verify_and_review_must_name_the_runs_base(self):
+        for launch in (self.verify, self.review):
+            for extra in ({}, {"diff_base": "a" * 40}):
+                with self.subTest(launch=launch.__name__, extra=extra):
+                    r = launch(**extra)
+                    self.assertExit(r, 2)
+                    self.assertIn(self.base, r.stderr)
+            self.assertExit(launch(diff_base=self.base), 0)
+
+    def test_the_launch_binds_to_the_base_not_to_head(self):
+        self.two_rounds()
+        self.assertExit(self.verify(diff_base=self.base), 0)
+        self.assertEqual(self.run_state()["pending_verify"]["diff_sha"], diff_hash(self.root, self.base))
+        self.assertNotEqual(diff_hash(self.root, self.base), diff_hash(self.root))
+
+    def test_two_rounds_final_pass_and_approve_cover_round_one_and_close_the_run(self):
+        self.two_rounds()
+        whole = diff_hash(self.root, self.base)
+        self.assertExit(self.verify(diff_base=self.base), 0)
+        self.notify("userpromptsubmit_task_notification", PASS)
+        self.assertExit(self.review(diff_base=self.base), 0)
+        self.notify("userpromptsubmit_review_notification", APPROVE)
+        run = self.run_state()
+        self.assertEqual((run["verdict"]["verdict"], run["verdict"]["diff_sha"]), ("PASS", whole))
+        self.assertEqual((run["review"]["verdict"], run["review"]["diff_sha"]), ("APPROVE", whole))
+        # The bound change contains round 1's committed bug.
+        self.assertIn("round 1 bug", git(self.root, "diff", self.base))
+        self.set_run(verdict=dict(run["verdict"], wf_run_id="wf_pass"))
+        self.write_journal("wf_pass")
+        self.assertExit(self.complete(), 0)
+        self.assertEqual(self.coordinator_title(), "# COORDINATOR: SHIP")
+
+    def test_a_verdict_over_only_the_last_rounds_delta_satisfies_neither_s4_nor_ship(self):
+        self.two_rounds()
+        delta = diff_hash(self.root)  # HEAD..working tree: round 2 only
+        self.set_run(verdict={"verdict": "PASS", "findings": [], "diff_sha": delta, "wf_run_id": "wf_pass", "round": 1},
+                     review={"verdict": "APPROVE", "findings": [], "diff_sha": delta})
+        self.write_journal("wf_pass")
+        r = self.complete()
+        self.assertExit(r, 2)
+        self.assertIn("Stale verdict", r.stderr)
+        self.assertEqual(self.coordinator_title(), "# COORDINATOR: IN PROGRESS")
+
+
+class HeadScopeTest(HookTestCase):
+    """Outside super-team runs nothing changes: verify and review bind to HEAD and take no diff_base."""
+
+    def verify(self, **extra):
+        p = self.payload("pretooluse_workflow_verify")
+        p["tool_input"]["args"].update(extra)
+        return self.run_hook("on_run_entry.py", p)
+
+    def test_a_plain_verify_run_binds_to_head(self):
+        self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
+        self.assertExit(self.verify(), 0)
+        self.assertEqual(self.run_state()["pending_verify"]["diff_sha"], diff_hash(self.root))
+
+    def test_a_parallel_lanes_run_binds_to_head(self):
+        self.start_run(pattern="parallel-lanes")
+        self.write("textkit/slug.py", "def slugify(text):\n    return text.lower()\n")
+        self.assertExit(self.verify(), 0)
+        self.assertEqual(self.run_state()["pending_verify"]["diff_sha"], diff_hash(self.root))
+        self.assertNotIn("base_sha", self.run_state())
+
+    def test_a_diff_base_outside_super_team_is_refused(self):
+        self.assertExit(self.verify(diff_base="a" * 40), 2)
+        self.start_run(pattern="parallel-lanes")
+        self.assertExit(self.verify(diff_base="a" * 40), 2)

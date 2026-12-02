@@ -121,6 +121,10 @@ class RenderTest(HookTestCase):
         self.assertIn("- Answer: \\#\\# Done", lines)
         self.assertIn("- [lead, not verified] \\| a \\| b \\|", lines)
 
+    def test_the_header_names_the_base_the_verdicts_cover(self):
+        out = self.render(shipped_run(base_sha="b" * 40))
+        self.assertIn("- Verdicts cover: `bbbbbbbbbbbb`..working tree (every commit of the run included)", out.split("\n"))
+
     def test_the_original_task_fence_is_longer_than_any_backtick_run_inside_it(self):
         out = self.render(shipped_run(original_task="Use ```` fences ```` here."))
         self.assertIn("`````\nUse ```` fences ```` here.\n`````", out)

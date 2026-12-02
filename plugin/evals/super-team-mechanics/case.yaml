@@ -29,8 +29,9 @@ execution:
     2. Lanes, after the council decided, with base_sha from `git rev-parse HEAD`:
        - lane `slug`, scope ["textkit/slug.py"], task: implement slugify;
        - lane `counts`, scope ["textkit/counts.py"], task: implement word_freq.
-    3. Verify, with test_command "python3 -m unittest discover -s tests".
-    4. Review.
+    3. Verify, with test_command "python3 -m unittest discover -s tests" and the diff_base the plugin gave
+       you when the run opened.
+    4. Review, with the same diff_base.
     Use the `<decisions>` block the plugin gives you exactly as the skill says. If a step fails or the
     review requests changes, follow the skill's loop. Do not modify any file yourself. Then end the run
     with the run_ctl end command the plugin gave you.

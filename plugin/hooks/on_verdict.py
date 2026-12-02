@@ -250,7 +250,7 @@ if kind in rs.WORKTREE_WORKFLOWS:
     rs.emit_context("UserPromptSubmit", message)
     sys.exit(0)
 
-current = diff_hash(root)
+current = diff_hash(root, super_team.diff_base(run))
 name = NAMES[kind]
 valid = valid_verdict if kind == "verify" else valid_review
 

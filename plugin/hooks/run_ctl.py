@@ -19,7 +19,7 @@ from lib import worktrees as wt  # noqa: E402
 
 
 def write_coordinator(root, run):
-    return coordinator.write(root, run, diff_hash(root), rs.config()["max_rounds"])
+    return coordinator.write(root, run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
 
 
 def add_note(run, kind, text):

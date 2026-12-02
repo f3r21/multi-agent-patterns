@@ -16,6 +16,25 @@ def decided(run):
     return ((run or {}).get("council") or {}).get("status") == "decided"
 
 
+def diff_base(run):
+    """What verdicts are bound to: in a super-team run, its base_sha (HEAD when the run opened), so commits
+    made between rounds stay in the verified and reviewed change; HEAD everywhere else."""
+    return ((run or {}).get("base_sha") or "HEAD") if active(run) else "HEAD"
+
+
+def diff_base_problem(run, args):
+    """verify and review must read the same change the hook hashes. In a super-team run args.diff_base must
+    be the run's base_sha; anywhere else it is refused, because the hook binds the verdict to HEAD."""
+    given = args.get("diff_base")
+    if not active(run):
+        return None if given is None else "args.diff_base is only for super-team runs; leave it out"
+    wanted = run.get("base_sha")
+    if wanted and given != wanted:
+        return ('in a super-team run, pass "diff_base": "{}" (the run\'s base commit), so the whole run is '
+                "verified and reviewed, commits between rounds included".format(wanted))
+    return None
+
+
 def lanes_problem(run, max_rounds):
     """S1 (order) and S5 (loop cap) for a lane spawn or a lanes launch."""
     if not decided(run):
@@ -114,6 +133,10 @@ def workflow_problem(run, name, args, max_rounds):
         return council_problem(run, max_rounds)
     if name == "lanes":
         problem = lanes_problem(run, max_rounds)
+        if problem:
+            return problem
+    if name in ("verify", "review"):
+        problem = diff_base_problem(run, args)
         if problem:
             return problem
     if name in DECISIONS_ARG:
