@@ -10,13 +10,14 @@ import shutil
 import time
 
 from lib import council
+from lib import super_team
 
 KINDS = ("answer", "question")
 MAX_NOTES, MAX_NOTE_CHARS = 20, 500
 FILE = "COORDINATOR.md"
 BAD_LANES = ("rejected", "conflict", "invalid")
 BAD_LANES_RUN = ("main_tree_modified", "not_completed")
-DONE_LANES = ("applied", "unchanged")
+DONE_LANES = ("applied", "unchanged", "completed")
 
 
 def note_problem(run, kind, text):
@@ -94,7 +95,8 @@ def status(run, current, max_rounds):
 
 
 def _lane_status(run, name):
-    return (((run.get("lanes") or {}).get("lanes") or {}).get(name) or {}).get("status") or "spawned"
+    """The lanes workflow's record for a workflow lane; for a team lane, the progress of its [IMPL] tasks."""
+    return (((run.get("lanes") or {}).get("lanes") or {}).get(name) or {}).get("status") or super_team.lane_progress(run, name)
 
 
 def _diff(record, current):

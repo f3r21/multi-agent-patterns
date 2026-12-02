@@ -19,6 +19,10 @@
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/on_run_entry.py\"" }]
       },
       {
+        "matcher": "TaskUpdate",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/on_task_update.py\"" }]
+      },
+      {
         "matcher": "Agent",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_handoff.py\"" }]
       },
