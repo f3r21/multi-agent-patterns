@@ -39,6 +39,12 @@ Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing
 - Milestones M0→M4 in SCOPE.md §8. Write/update the pattern's ADR before implementing it.
 - Run `claude plugin validate` before every commit. Don't commit `.team/` or worktrees.
 
+## ADR convention
+- New ADRs (0011 on) use the short domain-modeling format: `docs/adr/0000-template.md`, sequential numbering (highest existing + 1).
+- Pattern ADRs must include `## Guarantees`: each guarantee with the test or eval that exercises it in positive and in negative (ADR-0010).
+- ADR-0001–0010 keep their original long format; don't shorten or reformat them.
+- When a decision changes: write a new ADR (old approach under Considered Options), update every reference to the old one (CLAUDE.md, SCOPE.md, other ADRs, `docs/research/`, plugin code comments and tests) to the new number, then delete the old ADR. `grep -rnE 'ADR-NNNN|NNNN-' --exclude-dir=.git .` must return nothing before the delete.
+
 ## Agent skills
 
 ### Issue tracker

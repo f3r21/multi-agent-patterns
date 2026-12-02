@@ -1,23 +1,15 @@
-# ADR-XXXX: <Pattern / decision title>
+# ADR-XXXX: {Short title of the decision}
 
-- **Status:** proposed | accepted | superseded by ADR-YYYY
-- **Date:** YYYY-MM-DD
-- **Pattern:** #N <name>
+{1-3 sentences: what's the context, what did we decide, and why.}
 
-## Context
-What problem this pattern solves, and the SOTA evidence that applies (cite SCOPE.md §3).
+<!-- Optional sections, only when they add real value:
 
-## Decision
-Mechanism (agent team / workflow / subagent / hook) and why.
+## Guarantees
+Required for pattern ADRs (ADR-0010): each guarantee the pattern makes, with the test or eval that exercises it in positive and in negative.
 
-## Enforcement
-Which hooks or code guarantee the rule (not the prompt). What the agent can and cannot write.
-
-## MAST failure modes addressed
-Which of the 14 MAST modes this design prevents or detects.
-
-## Evidence
-teams-lab results, evals, or dogfooding runs that support the decision.
+## Considered Options
+Rejected alternatives worth remembering, including any approach this ADR supersedes ("we did this, and dropped it, because...").
 
 ## Consequences
-Costs (tokens, latency), known gaps, fallback when agent teams are disabled.
+Non-obvious downstream effects.
+-->
