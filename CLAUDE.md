@@ -38,3 +38,17 @@ Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing
 ## Process
 - Milestones M0→M4 in SCOPE.md §8. Write/update the pattern's ADR before implementing it.
 - Run `claude plugin validate` before every commit. Don't commit `.team/` or worktrees.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (f3r21/multi-agent-patterns), via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
