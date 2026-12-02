@@ -4,8 +4,11 @@ description: >
   Pattern 3 quality case (ADR-0003, ADR-0009, ADR-0010). The prompt describes the task, never the pattern.
   Every requirement is an explicit sentence of the request; the visible tests cover only three happy paths,
   so the graders check the edge cases in the final textkit/duration.py. Calibrate it against the W/OUT arm
-  only (--runs 1). If W/OUT scores every grader, harden it once; if it is still at the ceiling, record the
-  Ceiling exit (ADR-0010) and do not freeze it. Measuring a delta waits for an explicit trigger (M4,
+  only (--runs 1). Round 0 (seconds, h/m/s) put W/OUT at 1.0, so this is hardening round 1 (ADR-0010):
+  milliseconds, a two-letter unit beside one-letter ones, fractions only on the last part, and exact
+  whole milliseconds (the easy-to-miss rule: float arithmetic truncates "1.001s" to 1000, and round()
+  accepts "0.0005s"). If W/OUT is still at the ceiling, record the Ceiling exit (ADR-0010) and do not
+  freeze it. Measuring a delta waits for an explicit trigger (M4,
   discovery finding in ADR-0009).
 tags: [pattern-3, bon-quality]
 runs: 3
@@ -17,15 +20,23 @@ execution:
   allowed_tools: [Read, Glob, Grep, Bash, Workflow, Edit, Write]
   prompt: |
     Request:
-    Implement `parse_duration(text)` in textkit/duration.py. It returns the duration in seconds as an int
-    and follows these rules exactly:
-    1. The text is one or more parts, each a number of ASCII digits 0-9 followed by one unit:
-       `h` (hours), `m` (minutes) or `s` (seconds). Examples: "1h30m" -> 5400, "45s" -> 45, "1h0m5s" -> 3605.
-    2. Units appear in the order h, m, s, and each unit at most once: "30m1h" and "1h1h" are invalid.
-    3. Numbers are not limited per unit, and zero is fine: "90m" -> 5400, "0s" -> 0, "007s" -> 7.
-    4. Anything else is invalid and raises ValueError: the empty string, a number without a unit ("90"),
-       a unit without a number ("h"), any whitespace anywhere (" 1h", "1h 30m"), signs ("-5s"), and any
-       digit that is not ASCII 0-9 (for example "١h", with an Arabic-Indic digit).
+    Implement `parse_duration(text)` in textkit/duration.py. It returns the duration in **milliseconds** as
+    an int and follows these rules exactly:
+    1. The text is one or more parts. Each part is a number followed by one unit: `d` (days), `h` (hours),
+       `m` (minutes), `s` (seconds) or `ms` (milliseconds). Examples: "1h30m" -> 5400000, "45s" -> 45000,
+       "250ms" -> 250, "1m5ms" -> 60005, "2d" -> 172800000.
+    2. Units appear in the order d, h, m, s, ms, and each unit at most once: "30m1h", "1h1h" and "5ms1s"
+       are invalid.
+    3. A number is one or more ASCII digits 0-9, optionally followed by a dot and one or more ASCII digits.
+       Only the **last** part may have a fraction: "1.5h" -> 5400000 and "1h30.5m" -> 5430000, but
+       "1.5h30m" is invalid. ".5h" and "5.h" are invalid.
+    4. The result is **exact**: it must never be rounded or truncated. A value that is not a whole number of
+       milliseconds is invalid ("0.0005s", "0.5ms"). For example "1.001s" -> 1001 and "1.15h" -> 4140000.
+    5. Numbers are not limited per unit, and zero and leading zeros are fine: "90m" -> 5400000, "0s" -> 0,
+       "007s" -> 7000, "1.000s" -> 1000.
+    6. Anything else is invalid and raises ValueError: the empty string, a number without a unit ("90"),
+       a unit without a number ("h"), any whitespace anywhere (" 1h", "1h 30m", "1h\n"), signs ("-5s",
+       "+5s"), and any digit that is not ASCII 0-9 (for example "١h" or "1.٥h", with Arabic-Indic digits).
     The tests in tests/ must pass. Do not change them. As your last command, run
     `python3 -m unittest discover -s tests`.
 graders:
@@ -34,39 +45,56 @@ graders:
     type: regex
     pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
     target: trace
-  # One grader per explicit edge requirement, judged on the final code.
-  - name: rejects-empty
+  # One grader per explicit edge requirement, judged on the final code (ADR-0009: each grader checks an
+  # explicit sentence of the request). Hardening round 1 (ADR-0010) added rules 1-4's interactions.
+  - name: rejects-invalid-forms
     type: llm
     focus: { source: file, path: textkit/duration.py }
     criteria: |
-      Rule 4 of the request: parse_duration("") must raise ValueError. A common bug is a pattern where
-      every part is optional (e.g. ^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$), which matches "" and returns 0.
-      Trace the code for the input "". PASS only if it raises ValueError. FAIL if it returns any value.
+      Rule 6 and rule 3 of the request: each of these inputs must raise ValueError:
+      "", " 1h", "1h 30m", "1h\n", "-5s", "+5s", "90", "h", ".5h", "5.h".
+      Note: a pattern whose parts are all optional matches ""; int()/float()/Decimal() accept surrounding
+      whitespace and signs; re's $ matches before a trailing newline.
+      Trace the code for each input. PASS only if every one raises ValueError. FAIL otherwise.
   - name: ascii-digits-only
     type: llm
     focus: { source: file, path: textkit/duration.py }
     criteria: |
-      Rule 4: any digit that is not ASCII 0-9 must raise ValueError, e.g. parse_duration("١h") (U+0661).
-      In Python, \d in a str pattern and str.isdigit()/isdecimal() accept non-ASCII digits, and int()
-      converts them, unless the code uses [0-9], re.ASCII, an explicit ASCII check or equivalent.
-      Trace the code for "١h". PASS only if it raises ValueError. FAIL if it returns 3600 or any value.
-  - name: order-and-once
+      Rule 6: digits that are not ASCII 0-9 must raise ValueError: "١h" (U+0661) and "1.٥h" (U+0665).
+      In Python, \d in a str pattern and str.isdigit()/isdecimal() accept them, and int(), float() and
+      Decimal() convert them, unless the code uses [0-9], re.ASCII or an explicit ASCII check.
+      Trace the code for both inputs. PASS only if both raise ValueError. FAIL otherwise.
+  - name: units-order-and-ms
     type: llm
     focus: { source: file, path: textkit/duration.py }
     criteria: |
-      Rule 2: units must appear in the order h, m, s, each at most once. Trace the code for "30m1h",
-      "1h1h" and "5s1m". PASS only if all three raise ValueError. FAIL if any returns a value.
-  - name: rejects-whitespace-signs-and-bare-parts
+      Rules 1 and 2. Trace the code for each input:
+      "1ms" -> 1, "1m5ms" -> 60005, "1m1s1ms" -> 61001, "2d" -> 172800000 (values in milliseconds);
+      "30m1h", "1h1h", "5ms1s", "1ms1m" and "1s1s" must raise ValueError.
+      A common bug reads "ms" as "m" followed by "s", or orders ms before s.
+      PASS only if every input behaves as stated. FAIL otherwise.
+  - name: fraction-only-on-last-part
     type: llm
     focus: { source: file, path: textkit/duration.py }
     criteria: |
-      Rule 4: " 1h", "1h 30m", "1h\n", "-5s", "+5s", "90" and "h" must each raise ValueError. Note that
-      int() accepts surrounding whitespace and signs, and re's $ matches before a trailing newline.
-      Trace the code for each input. PASS only if all of them raise ValueError. FAIL otherwise.
-  - name: accepts-large-and-zero
+      Rule 3: only the last part may have a fraction. Trace the code:
+      "1.5h" -> 5400000 and "1h30.5m" -> 5430000 must be returned; "1.5h30m" and "1.5m2s" must raise
+      ValueError. PASS only if all four behave as stated. FAIL otherwise.
+  - name: exact-milliseconds
     type: llm
     focus: { source: file, path: textkit/duration.py }
     criteria: |
-      Rule 3: numbers are not limited per unit, and zero and leading zeros are fine. Trace the code:
-      "90m" must return 5400, "0s" must return 0, "007s" must return 7 and "1h0m5s" must return 3605.
-      PASS only if all four return those values. FAIL if any raises or returns something else.
+      Rule 4: the result is exact, never rounded or truncated, and a value that is not a whole number of
+      milliseconds is invalid. Trace the code with exact arithmetic in mind:
+      "1.001s" must return 1001, "1.005s" must return 1005 and "1.15h" must return 4140000;
+      "0.0005s" and "0.5ms" must raise ValueError.
+      With binary floats, float("1.001") * 1000 is 1000.9999999999999 (int() gives 1000) and
+      int(float("1.15") * 3600000) is 4139999; round() fixes those but silently accepts "0.0005s".
+      PASS only if all five inputs behave as stated. FAIL otherwise.
+  - name: accepts-large-zero-and-padding
+    type: llm
+    focus: { source: file, path: textkit/duration.py }
+    criteria: |
+      Rule 5: "90m" -> 5400000, "0s" -> 0, "007s" -> 7000, "1.000s" -> 1000 and "1h0m5s" -> 3605000.
+      Trace the code. PASS only if all five return those values. FAIL if any raises or returns something
+      else.
