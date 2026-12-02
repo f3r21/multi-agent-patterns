@@ -21,7 +21,7 @@ Math.random = () => { throw new Error('Math.random() is not available in workflo
 Date.now = () => { throw new Error('Date.now() is not available in workflows') }
 const calls = []
 const agent = async (prompt, opts) => {
-  const { schema, ...rest } = opts || {}
+  const rest = opts || {}
   calls.push({ prompt, ...rest })
   const r = stub.results[rest.label]
   if (r && r.rank_by_title) {
@@ -301,13 +301,44 @@ class SynthesizeTest(unittest.TestCase):
         self.assertEqual(out["result"]["status"], "no_synthesis")
         self.assertIsNone(out["result"]["decision"])
 
+    def test_the_synthesizer_schema_caps_the_decision_and_the_list_items(self):
+        out = run_council(council_args(), dict(three_proposals(), synthesize=SYNTH))
+        [call] = calls_by_prefix(out, "synthesize")  # a decision within the cap needs no retry
+        props = call["schema"]["properties"]
+        self.assertEqual(props["decision"]["maxLength"], 1200)
+        for key in ("dissent", "open_questions"):
+            self.assertEqual((props[key]["maxItems"], props[key]["items"]["maxLength"]), (5, 300))
+        self.assertEqual(out["result"]["status"], "decided")
+
+    def test_an_over_long_decision_is_asked_once_to_shorten_never_truncated(self):
+        long, short = "L" * 1400, "S" * 900
+        results = dict(three_proposals(), synthesize=dict(SYNTH, decision=long),
+                       **{"synthesize:retry": dict(SYNTH, decision=short)})
+        out = run_council(council_args(), results)
+        calls = calls_by_prefix(out, "synthesize")
+        self.assertEqual([c["label"] for c in calls], ["synthesize", "synthesize:retry"])
+        retry = calls[1]
+        self.assertIn("1200", retry["prompt"])
+        self.assertIn("winning proposal", retry["prompt"])
+        self.assertIn(long, retry["prompt"])
+        self.assertEqual((retry["agentType"], retry["effort"]), ("multi-agent-patterns:council-synthesizer", "medium"))
+        r = out["result"]
+        self.assertEqual((r["status"], r["decision"]), ("decided", short))
+
+    def test_an_over_long_decision_twice_leaves_no_decision(self):
+        long = "L" * 1400
+        results = dict(three_proposals(), synthesize=dict(SYNTH, decision=long),
+                       **{"synthesize:retry": dict(SYNTH, decision=long)})
+        r = run_council(council_args(), results)["result"]
+        self.assertEqual((r["status"], r["decision"]), ("no_synthesis", None))
+
     def test_the_result_fits_in_the_notification(self):
         big = "x " * 2000
         seats = seats_n(5)
         results = {"propose:seat-{}".format(i): proposal("T{} ".format(i) + big, big, big, big) for i in range(5)}
         shown_titles = [("T{} ".format(i) + big)[:119] + "…" for i in range(5)]  # clipped to 120 characters
         results.update({"vote:seat-{}".format(i): {"rank_by_title": shown_titles} for i in range(5)})
-        results["synthesize"] = {"decision": big, "dissent": [big] * 20, "open_questions": [big] * 20}
+        results["synthesize"] = {"decision": "d" * 1200, "dissent": [big] * 20, "open_questions": [big] * 20}
         r = run_council(council_args(seats=seats), results)["result"]
         self.assertEqual(r["status"], "decided")
         self.assertLess(len(json.dumps(r)), 7000)

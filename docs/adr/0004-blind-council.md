@@ -48,7 +48,11 @@ A **dynamic workflow**, `multi-agent-patterns:council`, in three phases, with a 
 
      `tie_break` is `none` when the top score is unique.
 5. **Synthesize.** A fresh `council-synthesizer` agent (sonnet, `effort: medium`) receives the winning proposal, the scores, and the dissent: the other proposals' titles and risks, and the voters' reasons.
-   - It returns `{decision, dissent, open_questions}`, with `decision` capped at 1200 characters.
+   - It returns `{decision, dissent, open_questions}`. The schema caps `decision` at 1200 characters and allows at most 5 items of 300 characters in each list.
+   - **The workflow enforces the decision cap itself and never cuts a decision mid-text.**
+     - If the decision is still over 1200 characters (counted in code points, as the hook counts them), the synthesizer is asked once more to shorten it to at most 1200 characters and keep the winning proposal's substance.
+     - If the retry is over the cap too, the status is `no_synthesis`, which the hook lets the lead relaunch.
+     - Tests: `test_council_workflow.py`, 1400 then 900 characters gives `decided`; 1400 twice gives `no_synthesis`.
    - It writes the decision **from the winning proposal**. Ideas from other proposals go only into `dissent`.
 
 **Result** (clipped to stay under the notification limit):
@@ -56,7 +60,7 @@ A **dynamic workflow**, `multi-agent-patterns:council`, in three phases, with a 
   - `decided`;
   - `too_few_proposals` (fewer than 2 seats proposed);
   - `no_quorum` (fewer than 2 valid ballots);
-  - `no_synthesis` (a winner, but the synthesizer returned no decision).
+  - `no_synthesis` (a winner, but the synthesizer returned no decision, or one over the cap twice).
 
   The hook adds `rejected` (below).
 - `seed`, the proposing seats, the label → seat mapping (revealed only after voting), the ballots, `invalid_ballots`, `scores`, `winner`, `tie_break` and `redactions`;
@@ -113,7 +117,14 @@ End to end: the `council-mechanics` eval (launch, notification bound to its id, 
 ## Evidence
 teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindness depended on the lead and was weak. The lead relabeled the proposals but kept recognizable details. Only c-fable ranked itself first. Proposal B won with or without self-votes. Conclusion: move the council to a workflow.
 
-M3 results: pending (`council-mechanics`, `council-quality` calibration).
+**`council-mechanics`, first run (2026-12-02, `--ablation none --runs 3`):**
+- 2/3 runs passed every grader.
+- Run 3 failed on the decision length:
+  - The synthesizer returned a decision of about 1400 characters, over the 1200 cap, and the hook rejected the council, as designed. No decision was recorded.
+  - The lead did not fabricate a `<decisions>` block, and it reported `WINNER: none`.
+  - Fix: the workflow now enforces the cap itself, with one shortening retry and then `no_synthesis` (*Decision*, step 5). The first version clipped the decision with an ellipsis instead.
+
+`council-quality` calibration: pending.
 
 ## Consequences
 - **Cost:** 7 calls in the light default (one of them opus/high). Every extra seat adds one proposal and one ballot.

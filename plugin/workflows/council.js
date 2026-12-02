@@ -199,23 +199,36 @@ function synthPrompt() {
 function clipList(items) {
   return Array.isArray(items) ? items.slice(0, LIST_ITEMS).map(t => clip(t, ITEM_CHARS)) : []
 }
+const SYNTH_SCHEMA = {
+  type: 'object',
+  properties: {
+    decision: { type: 'string', maxLength: DECISION_CHARS },
+    dissent: { type: 'array', items: { type: 'string', maxLength: ITEM_CHARS }, maxItems: LIST_ITEMS },
+    open_questions: { type: 'array', items: { type: 'string', maxLength: ITEM_CHARS }, maxItems: LIST_ITEMS },
+  },
+  required: ['decision', 'dissent', 'open_questions'],
+}
+// Counted in code points, like len() in plugin/hooks/lib/council.py, which rejects a longer decision.
+function fits(s) {
+  return !!(s && typeof s.decision === 'string' && s.decision.trim() && Array.from(s.decision).length <= DECISION_CHARS)
+}
+function synthesize(prompt, label) {
+  return agent(prompt, {
+    label, phase: 'Synthesize', agentType: 'multi-agent-patterns:council-synthesizer', effort: 'medium', schema: SYNTH_SCHEMA,
+  })
+}
 let synthesis = null
 if (winner !== null) {
   phase('Synthesize')
-  synthesis = await agent(synthPrompt(), {
-    label: 'synthesize', phase: 'Synthesize', agentType: 'multi-agent-patterns:council-synthesizer', effort: 'medium',
-    schema: {
-      type: 'object',
-      properties: {
-        decision: { type: 'string', maxLength: DECISION_CHARS },
-        dissent: { type: 'array', items: { type: 'string' }, maxItems: LIST_ITEMS },
-        open_questions: { type: 'array', items: { type: 'string' }, maxItems: LIST_ITEMS },
-      },
-      required: ['decision', 'dissent', 'open_questions'],
-    },
-  })
+  synthesis = await synthesize(synthPrompt(), 'synthesize')
+  // The decision is never cut mid-text: an over-long one is asked once to shorten (council-mechanics run 3).
+  if (synthesis && typeof synthesis.decision === 'string' && !fits(synthesis)) {
+    synthesis = await synthesize(synthPrompt() + `\n\nYour previous decision was ${Array.from(synthesis.decision).length} ` +
+      `characters, over the limit. Shorten it to at most ${DECISION_CHARS} characters and keep the winning ` +
+      `proposal's substance:\n${synthesis.decision}`, 'synthesize:retry')
+  }
 }
-const decided = !!(synthesis && typeof synthesis.decision === 'string' && synthesis.decision.trim())
+const decided = fits(synthesis)
 
 // The label -> seat mapping is revealed only now, after every ballot is in.
 const mapping = Object.fromEntries(labels.map(l => {
@@ -227,7 +240,7 @@ return {
   seed: args.seed, proposing, mapping, ballots: ballotRecords, invalid_ballots: ballotRecords.length - validCount,
   scores, first_places: firstPlaces, winner, tie_break: tieBreak, redactions,
   titles: Object.fromEntries(labels.map(l => [l, shown[l].title])),
-  decision: decided ? clip(synthesis.decision, DECISION_CHARS) : null,
+  decision: decided ? synthesis.decision : null,
   dissent: decided ? clipList(synthesis.dissent) : [],
   open_questions: decided ? clipList(synthesis.open_questions) : [],
 }
