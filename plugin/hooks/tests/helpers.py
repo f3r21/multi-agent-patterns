@@ -23,6 +23,38 @@ S3 = "00000000-0000-4000-8000-000000000003"  # forked session
 
 GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
 
+# JS for the workflow stubs: like the real harness, agent({schema}) validates the output itself and, when
+# the output breaks a length or count constraint, retries and then throws (run wf_45c234f9-11e:
+# "StructuredOutput retry cap (5) exceeded"). It never hands the over-long value to the script.
+SCHEMA_STUB_JS = """
+function schemaError(schema, value, path) {
+  if (!schema || value === null || value === undefined) return null
+  if (typeof value === 'string') {
+    const n = Array.from(value).length
+    if (schema.maxLength !== undefined && n > schema.maxLength) return `${path}: more than ${schema.maxLength} characters`
+    if (schema.minLength !== undefined && n < schema.minLength) return `${path}: fewer than ${schema.minLength} characters`
+  }
+  if (Array.isArray(value)) {
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) return `${path}: more than ${schema.maxItems} items`
+    for (let i = 0; i < value.length; i++) {
+      const e = schemaError(schema.items, value[i], `${path}/${i}`)
+      if (e) return e
+    }
+  } else if (typeof value === 'object') {
+    for (const [k, sub] of Object.entries(schema.properties || {})) {
+      const e = schemaError(sub, value[k], `${path}/${k}`)
+      if (e) return e
+    }
+  }
+  return null
+}
+function harnessResult(schema, value) {
+  const e = schemaError(schema, value, '')
+  if (e) throw new Error('StructuredOutput retry cap (5) exceeded: ' + e)
+  return value
+}
+"""
+
 
 class HookTestCase(unittest.TestCase):
     def setUp(self):
