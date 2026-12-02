@@ -125,6 +125,9 @@ teams-lab T6 (`docs/research/teams-lab-results.md`): the lead launched a workflo
 - **The `run_ctl` gate held.** The lead's first `note` attempt used shell variables over two lines, and `gate_control_files.py` refused it. The lead then reran it as one plain command per note.
 - **Regressions after the Pattern 7 changes to the shared hooks and to `review.js`:** `lanes-mechanics` passed 6/6 (USD 0.37, `results/pattern-2-mechanics-m3.json`). `review-mechanics` passed 4/4 (USD 0.40, `results/pattern-5-mechanics-m3b.json`).
 
+**`super-team-mechanics`, re-run after the `2>/dev/null` fix** (2026-12-02, `--ablation none --runs 1`, `results/pattern-7-mechanics-2.json`):
+- 10/10 graders passed, `tests-intact` included, at USD 1.13 in 132 s.
+
 Team mode: the layer (c) checklist, `docs/research/m3-super-team-interactive.md`, has not been run yet.
 
 ## Consequences
