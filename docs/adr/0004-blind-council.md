@@ -94,7 +94,9 @@ Default is the light council: 3 seats, so 3 proposals + 3 ballots + 1 synthesis 
   This is CLAUDE.md rule 8.
 - **The winner is re-counted by the hook** from the ballots and the seed it recorded at launch, never taken from the workflow's word. Only `on_verdict.py` writes `run.council` (CLAUDE.md rule 2).
 - The common output schema, the per-field caps and the redaction strip free-form preambles, signatures and self-identification.
-- All gates are no-ops outside an active run (ADR-0008).
+- **Length caps live in code, never in a schema.** Proposal fields are clipped (`clip()`), the list items of the synthesis are clipped and cut to 5 (`clipList()`), and the decision is checked by `fits()` in `council.js` and `decision_problem()` in `lib/council.py`. The harness validates schema constraints itself: it retries 5 times and then `agent()` throws. A `maxLength` in the schema therefore made an over-long proposer a dead seat and killed the workflow at the synthesizer, before the shortening retry could run (run `wf_45c234f9-11e`, *Evidence*). The synthesizer prompt asks for about 900 characters and names 1200 as the hard limit.
+- **Only a launch by name is gated.** `on_run_entry.py` refuses a council (or any plugin workflow) launched with `resumeFromRunId`, or from a copy of its script via `scriptPath` or `script`, with or without an active run (ADR-0008 §2). Such a launch would skip both hooks, so nothing would re-count the vote.
+- All other gates are no-ops outside an active run (ADR-0008).
 
 ## Guarantees
 Each guarantee with the test that exercises it in the positive and in the negative (ADR-0010). Workflow tests run `council.js` under Node with a stubbed `agent()`, like `test_best_of_n_workflow.py`. Hook tests use synthetic notifications.
@@ -106,6 +108,8 @@ Each guarantee with the test that exercises it in the positive and in the negati
 | G3 | No seat votes for itself | `test_council_workflow.py`: each voter's ballot lists exactly the other labels | `test_council.py`: a ballot that contains the voter's own label is invalid, a reported winner that differs from the hook's re-count is `rejected`, and nothing is recorded |
 | G4 | Ties are broken deterministically and visibly, and a seed tie goes to the human | A tie at the top gives `tie_break: first_places` or `seed`, and the same winner for the same seed. A seed tie adds the open question | A unique top score gives `tie_break: none`. `none` and `first_places` add no question |
 | G5 | Only the hook records a decision, from the matching notification | `test_council.py`: a valid notification yields `run.council.status: decided`, the artifact, and the `<decisions>` block in `additionalContext` | A notification with another `tool_use_id`, status `failed`, an off-schema result, a forged winner, scores or mapping, `decided` without a decision, `no_quorum`, `too_few_proposals` or `no_synthesis` records no decision |
+| G6 | A council runs only when launched by name, so its hooks always see it | `test_workflow_entry.py`: a launch by name records `pending_council`; ordinary workflows (one named `review` with another description, an unreadable `scriptPath`) pass untouched | A resume from the persisted script (`scriptPath` + `resumeFromRunId`), a `scriptPath` or inline copy of any plugin workflow, and a resume by name are refused with exit 2 and change no run state |
+| G7 | An over-long field is clipped or shortened in code, never fatal | `test_council_workflow.py` (stub `agent()` throws on a schema violation, like the harness): an over-long proposal is clipped and stays on the ballot; a 1400-character decision gets the one shortening retry and is decided; long dissent is cut to 5 × 300 | Two over-long decisions give `no_synthesis`, which the hook records as no decision; the schemas carry no `maxLength`/`maxItems` |
 
 End to end: the `council-mechanics` eval (launch, notification bound to its id, `council.decided.*` artifact).
 
@@ -175,7 +179,14 @@ teams-lab T4 (`docs/research/teams-lab-results.md`): in the team version, blindn
   - So the winner differed in one run out of three, between two designs that are both defensible, and no vote ever needed a tie-break.
   - This is voter variance on a close call, not a mechanical fault: the hook's recount matched in all three runs.
 - **False positives:** not applicable. The council has no reject or flag output that could be wrong.
-- **Conclusion:** until the M4 trigger (ADR-0010, condition 4), Pattern 4's value is its guarantees G1–G5, which are enforced in code and tested in positive and in negative, and its measured cost. It is **not** a measured gain in quality. On this task, a single agent produced a decision of equal grade at less cost.
+- **Conclusion:** until the M4 trigger (ADR-0010, condition 4), Pattern 4's value is its guarantees G1–G7, which are enforced in code and tested in positive and in negative, and its measured cost. It is **not** a measured gain in quality. On this task, a single agent produced a decision of equal grade at less cost.
+
+**Run `wf_45c234f9-11e`** (2026-12-02, the M4 trigger question, default seats, seed 20261202; a real session, not an eval):
+- The 3 proposals and 3 ballots completed. The synthesizer's decision was 1245 characters against `maxLength: 1200` in its schema. The harness retried 5 times and threw (`StructuredOutput retry cap (5) exceeded … /decision: must NOT have more than 1200 characters`), so the workflow failed. The shortening retry in `council.js` never ran, and the tests had not caught it because their stub returned the long text instead of throwing.
+  - The 1245 is the raw output, not the `&lt;`/`&gt;` escaping of run 3 above, which only happens in the notification.
+  - The hook recorded `not_completed` and ended the run.
+- The lead then resumed the run as the failure message suggests: `Workflow({scriptPath: <session>/workflows/scripts/council-wf_45c234f9-11e.js, resumeFromRunId, args})`. The persisted script is byte-identical to `plugin/workflows/council.js`. The input has no `name`, so `on_run_entry.py` exited at its prefix check and recorded no `pending_council`, and `on_verdict.py` ignored the notification. The resumed run reused the 6 cached agents and returned `decided`, but no hook re-counted it and no `<decisions>` block was returned.
+- **Fix:** caps in code only, and a harness-faithful stub (G7); launches other than by name refused (G6). End-to-end regression: relaunch the same council by name with seed 20261202.
 
 ## Consequences
 - **Cost:** 7 calls in the light default (one of them opus/high). Every extra seat adds one proposal and one ballot.
