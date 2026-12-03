@@ -28,8 +28,14 @@ Option B (a tuned description) is added only if C fails the trigger gate.
 | G4 | Only the user's own prompt confirms | A prompt naming the pattern is recorded (`test_trigger.NotePromptTest`) | A `<task-notification>` naming it does not overwrite `prompt_named` (`test_trigger.NotePromptTest`) |
 | G5 | A bare verb does not confirm | Every alias in EN/ES and every command maps to its pattern, `lanes` and `consejo de modelos` included (`test_trigger.NamedPatternsTest`) | `review`, `revisa`, `verify`, `verifica`, `consejo` alone map to nothing (`test_trigger.NamedPatternsTest`) |
 | G6 | The phrase the skill hands the user confirms exactly that pattern | Every `To run it, reply:` phrase in the SKILL.md maps to its pattern (`test_trigger_gate.SkillPhraseTest`) | No phrase maps to a second pattern (`test_trigger_gate.SkillPhraseTest`) |
-| G7 | The trigger eval counts the model's Skill call, never the hook | A stream whose first tool call is the recommender scores as fired (`scripts/tests/test_trigger_eval.py`) | A stream with only hook output and no Skill call scores as not fired (`scripts/tests/test_trigger_eval.py`) |
+| G7 | The trigger eval counts the model's Skill call, never the hook | A stream whose first tool call is the recommender scores as fired (`scripts/tests/test_trigger_eval.py`, `ParseStreamTest`) | A stream with only hook output and no Skill call scores as not fired (`scripts/tests/test_trigger_eval.py`, `ParseStreamTest`) |
 | G8 | The agent cannot write `.team/` outside a run either | The plugin's hooks still write the session record (`test_control_files.EditWriteTest.test_hooks_still_write_the_record`) | Write, Edit and Bash into `.team/` outside a run are refused (`test_control_files.EditWriteTest`) |
+
+**Status on 2026-12-03:** all eight guarantees are tested in positive and in negative.
+- ✓ **G3**: `test_session.SessionRuleTest`, new in M4 PR 1.
+- ✓ **G6**: `test_trigger_gate.SkillPhraseTest`, new in M4 PR 1.
+- ✓ **G7**: `scripts/tests/test_trigger_eval.py` `ParseStreamTest`, new in M4 PR 1 and run in CI.
+- G1, G2, G4, G5 and G8 were already tested before this PR.
 
 ## Considered Options
 From the council (`docs/research/m4-trigger-sota.md` §5):
@@ -45,3 +51,7 @@ From the council (`docs/research/m4-trigger-sota.md` §5):
   - Held-out prompts are frozen before calibration, and the first tool call is scored in code.
   - Gate: each indirect prompt ≥0.5, near-miss false recommendations ≤10%.
   - Comparison: skill alone against skill + C, then B, then the Ceiling exit (ADR-0010).
+- Measured on 2026-12-03 (`docs/research/m4-trigger-eval.md`, *Results*), with the calibration frozen at `1e7efdf`, on the held-out half:
+  - `skill+rule` passes the gate on both models: indirect 15/15 on Sonnet and on Opus, near-miss false recommendations 0.
+  - `skill-only` never fires (indirect 0/15). So C is needed, and B was not used.
+- The session rule delays direct launches of parallel lanes. With the rule, D6 loaded `parallel-lanes` in 0/3 runs on Sonnet and 1/3 on Opus, against 3/3 without it, and D1 behaved the same way on dev. The follow-up is `docs/milestones/m4-direct-launch-regression.md`.

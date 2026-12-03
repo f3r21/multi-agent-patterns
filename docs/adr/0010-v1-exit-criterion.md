@@ -47,6 +47,21 @@ v1 as a whole also keeps the rest of SCOPE.md §1: fleet governance (REGISTRY, C
 | 6 | Verbatim + Decisions | Hook tests only | To list in ADR-0006 | Not applicable: it is a handoff rule, not an output | — |
 | 7 | Super Team Loop | `super-team-mechanics` passed all 10 graders after the case fix (USD 1.13, `results/pattern-7-mechanics-2.json`). The first run passed 9/10: `tests-intact` was a false negative from Apple git's stderr. Layer (c) checklist run on 2026-12-02 (`docs/research/m3-super-team-interactive.md`): every gate held (S1–S4, verdicts on the run's base, notes, hygiene); S5 left to `LoopCapS5Test`. It found 3 defects, fixed after the run: team lanes shown as `spawned`, `run_ctl status` without the computed status, and meta-instructions in `original_task` | S1–S5, B (verdicts cover the whole run) and C1–C4 in ADR-0007 *Guarantees*, each tested in positive and in negative (`test_super_team.py`, `test_coordinator.py`, `test_diff_hash.py`, `test_control_files.py`, `test_lanes.py`, the workflow tests) | Not measured in M3: waits for the M4 trigger | Not measured for Pattern 7, because the mechanics prompt names the skill. Patterns 4 and 5 were launched 0/2 and 0/3 times when not named, so its quality waits for the M4 trigger |
 
+### Status on 2026-12-03: condition 4 (Trigger)
+The M4 trigger (ADR-0011: recommender skill, session rule and confirmation gate) was measured on held-out prompts, with the calibration frozen at `1e7efdf` (`docs/research/m4-trigger-eval.md`, *Results*). Each indirect prompt names no pattern and was run 3 times on each model. **Condition 4 is met.** Every pattern's discovery finding is now recorded, and the quality measurements no longer wait for a trigger. Columns 1–3 are unchanged from the table above.
+
+| # | Pattern | 4. Trigger |
+|---|---|---|
+| 1 | Builder + Verifier | Indirect I7 (`verify`): with the session rule, recommended 3/3 on Sonnet and 3/3 on Opus; without it, 0/3 on each. Direct D2 (dev): 3/3 in both arms |
+| 2 | Parallel Lanes | Indirect I6: with the rule 3/3 on each model; without it 0/3. **Direct D6 regressed with the rule**: 0/3 on Sonnet and 1/3 on Opus, against 3/3 without it, because the model explored first. Follow-up: `docs/milestones/m4-direct-launch-regression.md` |
+| 3 | Best of N | Indirect I8: with the rule 3/3 on each model; without it 0/3. Direct D5: 3/3 in both arms |
+| 4 | Council | Indirect I9: with the rule 3/3 on each model; without it 0/3. Direct D4: 3/3 in both arms |
+| 5 | Specialist Reviewers | Indirect I10: with the rule 3/3 on each model; without it 0/3. Direct D3 (dev): 3/3 in both arms |
+| 6 | Verbatim + Decisions | Not applicable: a handoff rule inside the other patterns, never launched on its own |
+| 7 | Super Team Loop | Not recommended by design: the recommender's tree leaves it out (ADR-0011). It runs only when the user names it, and the confirmation gate enforces that |
+
+Across all patterns, with the rule: indirect 15/15 on each model, near-miss false recommendations 0/15 on each model. Without the rule: 0/15 on each model.
+
 ## Enforcement
 Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
 
