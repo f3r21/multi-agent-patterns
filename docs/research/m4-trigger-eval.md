@@ -20,8 +20,23 @@ Decision under test: `docs/research/m4-trigger-sota.md` `<decisions>` point 4, a
 - Only direct prompts name a pattern; this is checked with `trigger.named_patterns`.
 - `setup: review_patch` applies `review-arxiv-2aa954a.patch` uncommitted, so there is a diff to review.
 
-## Harness (proposal; nothing is built yet)
-`scripts/trigger_eval.py run|score`.
+## Harness
+`scripts/trigger_eval.py run|score`, the stop hook `scripts/trigger_eval_stop.py`, and tests in `scripts/tests/test_trigger_eval.py` (in CI).
+- `run` refuses to start if any held-out prompt differs from commit `01b05ec` (`check_frozen`).
+- Each session runs with `--setting-sources project,local`, so the user's enabled plugins and user settings stay out and only the arm's plugin copy loads. It also passes `--allowedTools Skill`, so the recommender can run.
+
+Pilot (1 prompt, 1 run, both models), run from the repo root in Fernando's terminal:
+
+```bash
+python3 scripts/trigger_eval.py run --arm skill+rule --model claude-sonnet-5-5 --ids I1 --runs 1
+python3 scripts/trigger_eval.py run --arm skill+rule --model claude-opus-5-5 --ids I1 --runs 1
+python3 scripts/trigger_eval.py score
+```
+
+The pilot checks three things:
+- the stream ends with a `result` event that carries `total_cost_usd`;
+- the stop hook ended the run;
+- `score` matches a count by hand.
 
 **Each run** covers one prompt, one repetition, one model and one arm.
 1. Extract the fixture into a temp dir, then `git init` and commit. Apply the patch if `setup` asks for one.

@@ -19,3 +19,5 @@ jobs:
           node-version: "20"
       - name: Hook and workflow unit tests
         run: python3 -m unittest discover -s plugin/hooks/tests
+      - name: Eval script tests
+        run: python3 -m unittest discover -s scripts/tests
