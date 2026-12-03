@@ -6,7 +6,20 @@
       "Bash(git status*)",
       "Bash(git diff*)",
       "Bash(git log*)",
-      "Bash(python3 -m unittest*)"
+      "Bash(python3 -m unittest*)",
+      "Edit(plugin/**)",
+      "Write(plugin/**)",
+      "Edit(docs/**)",
+      "Write(docs/**)"
+    ],
+    "deny": [
+      "Bash(gh *)",
+      "Bash(claude plugin eval*)",
+      "Bash(git push*)",
+      "Edit(.claude/settings*)",
+      "Write(.claude/settings*)",
+      "Edit(.team/**)",
+      "Write(.team/**)"
     ]
   }
 }

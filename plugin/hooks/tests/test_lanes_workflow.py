@@ -2,20 +2,18 @@
 
 agent() answers from a map keyed by the call's label (a missing label returns null, like a dead
 subagent) and records each call's prompt and options (except the schema)."""
-import json
 import os
 import shutil
-import subprocess
 import unittest
 
-from helpers import HOOKS
+from helpers import HOOKS, run_node
 
 WORKFLOWS = os.path.join(os.path.dirname(HOOKS), "workflows")
 HARNESS = """
 const body = require('fs').readFileSync(process.argv[1], 'utf8').replace('export const meta', 'const meta')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('args', 'agent', 'phase', 'log', 'parallel', 'pipeline', body)
-const stub = JSON.parse(process.argv[2])
+const stub = JSON.parse(require('fs').readFileSync(0, 'utf8'))
 const calls = []
 const agent = async (prompt, opts) => {
   const { schema, ...rest } = opts || {}
@@ -41,10 +39,7 @@ BASE = "a" * 40
 
 
 def run_workflow(script, args, results):
-    stub = json.dumps({"args": args, "results": results})
-    out = subprocess.run(["node", "-e", HARNESS, os.path.join(WORKFLOWS, script), stub],
-                         capture_output=True, text=True, check=True)
-    return json.loads(out.stdout)
+    return run_node(HARNESS, os.path.join(WORKFLOWS, script), {"args": args, "results": results})
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

@@ -56,6 +56,15 @@ function harnessResult(schema, value) {
 """
 
 
+def run_node(harness, script, stub):
+    """Run a workflow `script` under a Node `harness` and return its JSON output. The stub goes in on
+    stdin, never as an argument: Linux caps one argument at 128 KiB (MAX_ARG_STRLEN), macOS does not.
+    The harness reads it with JSON.parse(require('fs').readFileSync(0, 'utf8'))."""
+    out = subprocess.run(["node", "-e", harness, script], input=json.dumps(stub),
+                         capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
 class HookTestCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp()

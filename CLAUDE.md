@@ -7,6 +7,12 @@ Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing
 - Talk to Fernando in **Spanish**. Everything that ships (agents, skills, workflows, hooks, README, ADRs) is written in **English**.
 - He is the only user for now (testbed: `arxiv-digest`); it will be published later, so keep it publishable.
 
+## Working rules
+- Fernando runs `gh` and evals. Every eval command you hand him carries `--no-publish` and the right `--allow-tools`.
+- PRs: `gh pr create --title "..." --body-file plugin/evals/results/<name>.md`; that file is gitignored, never committed.
+- Milestone kickoffs live in `docs/milestones/<name>.md`: read the file named in the prompt.
+- `.claude/settings.json` permissions are changed only by Fernando, by hand (agents are denied edits to it).
+
 ## Layout
 - `plugin/` — the shipped plugin (plugin root). Only `plugin.json` goes inside `plugin/.claude-plugin/`.
   - `agents/`, `skills/`, `workflows/` (JS dynamic workflows), `hooks/hooks.json` + scripts.

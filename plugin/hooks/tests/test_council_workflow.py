@@ -8,17 +8,16 @@ assigned at run time, so a vote stub {"rank_by_title": [...]} is answered by rea
 import json
 import os
 import shutil
-import subprocess
 import unittest
 
-from helpers import SCHEMA_STUB_JS
+from helpers import SCHEMA_STUB_JS, run_node
 from test_lanes_workflow import WORKFLOWS
 
 HARNESS = SCHEMA_STUB_JS + """
 const body = require('fs').readFileSync(process.argv[1], 'utf8').replace('export const meta', 'const meta')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('args', 'agent', 'phase', 'log', 'parallel', 'pipeline', body)
-const stub = JSON.parse(process.argv[2])
+const stub = JSON.parse(require('fs').readFileSync(0, 'utf8'))
 // Like the workflow runtime: these throw, so a script that uses them fails here too.
 Math.random = () => { throw new Error('Math.random() is not available in workflows') }
 Date.now = () => { throw new Error('Date.now() is not available in workflows') }
@@ -42,10 +41,7 @@ run(stub.args, agent, () => {}, () => {}, parallel, null)
 
 
 def run_council(args, results):
-    stub = json.dumps({"args": args, "results": results})
-    out = subprocess.run(["node", "-e", HARNESS, os.path.join(WORKFLOWS, "council.js"), stub],
-                         capture_output=True, text=True, check=True)
-    return json.loads(out.stdout)
+    return run_node(HARNESS, os.path.join(WORKFLOWS, "council.js"), {"args": args, "results": results})
 
 
 def council_args(**overrides):
