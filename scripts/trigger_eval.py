@@ -11,6 +11,7 @@ refuses to start if a held-out prompt differs from the frozen commit. `score` re
 and scores only the model's own top-level tool calls and text: hook output never counts (ADR-0011 G7)."""
 import argparse
 import collections
+import hashlib
 import json
 import os
 import random
@@ -23,6 +24,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "plugin", "hooks"))
 from lib.trigger import GATED, PREFIX  # noqa: E402
+from on_session_start import RULE  # noqa: E402
 
 PROMPTS = os.path.join("plugin", "evals", "trigger-discovery", "prompts.json")
 FROZEN_COMMIT = "01b05ec"  # commit that froze the held-out prompts
@@ -36,6 +38,9 @@ PATTERN_LINE = re.compile(r"^[\s`*>]*PATTERN:\s*([A-Za-z-]+)\s*\|", re.M)
 # Provisional gate (ADR-0011); recalibrated on dev only, then frozen.
 INDIRECT_MIN_FIRE = 0.5
 NEAR_MISS_MAX_FALSE = 0.10
+SKILL_MD = os.path.join(ROOT, "plugin", "skills", "multi-agent-patterns", "SKILL.md")
+# Calibration ended on 2026-12-03: skill, session rule and thresholds are frozen for the held-out measurement.
+CALIBRATION_SHA256 = "c04c40be38a684c48b481a01285072d7548057fb292ef4370f7f48712888a3af"
 
 
 class FrozenError(Exception):
@@ -60,6 +65,24 @@ def check_frozen(current, frozen):
     changed = sorted(i for i in set(now) | set(then) if now.get(i) != then.get(i))
     if changed:
         raise FrozenError("held-out prompts differ from commit {}: {}".format(FROZEN_COMMIT, ", ".join(changed)))
+
+
+def calibration_digest(skill=None, rule=None, thresholds=None):
+    """SHA-256 of what calibration may tune: the recommender skill, the session rule and the gate thresholds."""
+    if skill is None:
+        with open(SKILL_MD, "rb") as f:
+            skill = f.read()
+    h = hashlib.sha256(skill)
+    h.update((rule if rule is not None else RULE).encode("utf-8"))
+    h.update(repr(thresholds if thresholds is not None else (INDIRECT_MIN_FIRE, NEAR_MISS_MAX_FALSE)).encode("utf-8"))
+    return h.hexdigest()
+
+
+def check_calibration(chosen, digest=None):
+    """Held-out prompts run only against the frozen calibration; dev prompts stay open."""
+    if any(p["split"] == "held-out" for p in chosen) and (digest or calibration_digest()) != CALIBRATION_SHA256:
+        raise FrozenError("skill, session rule or thresholds differ from the frozen calibration; "
+                          "held-out prompts are measured only against it")
 
 
 def parse_stream(lines):
@@ -183,6 +206,7 @@ def cmd_run(args):
     check_frozen(prompts, load_frozen())
     chosen = [p for p in prompts if (not args.split or p["split"] == args.split)
               and (not args.ids or p["id"] in args.ids.split(","))]
+    check_calibration(chosen)
     out_dir = os.path.join(RESULTS, args.arm, args.model)
     os.makedirs(out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:

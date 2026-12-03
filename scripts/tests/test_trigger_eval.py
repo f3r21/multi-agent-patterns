@@ -173,6 +173,24 @@ class FreezeTest(unittest.TestCase):
         te.check_frozen(te.load_prompts(), te.load_frozen())
 
 
+class CalibrationLockTest(unittest.TestCase):
+    def test_the_committed_skill_rule_and_thresholds_match_the_lock(self):
+        self.assertEqual(te.calibration_digest(), te.CALIBRATION_SHA256)
+
+    def test_any_change_breaks_the_lock(self):
+        base = te.calibration_digest()
+        self.assertNotEqual(te.calibration_digest(skill=b"edited"), base)
+        self.assertNotEqual(te.calibration_digest(rule="edited"), base)
+        self.assertNotEqual(te.calibration_digest(thresholds=(0.4, 0.10)), base)
+
+    def test_held_out_runs_are_refused_when_unlocked(self):
+        held = [{"id": "I7", "split": "held-out"}]
+        with self.assertRaises(te.FrozenError):
+            te.check_calibration(held, digest="0" * 64)
+        te.check_calibration([{"id": "I1", "split": "dev"}], digest="0" * 64)  # dev stays open
+        te.check_calibration(held)
+
+
 class ArmTest(unittest.TestCase):
     def hooks(self, arm):
         with tempfile.TemporaryDirectory() as tmp:

@@ -139,9 +139,19 @@ No prompt changed in these rounds. The skill's `description` is left alone: tuni
 | `single-agent` applies only when no criterion is met; it is no longer a first-match silence rule or a tie-break. The tree order is now review, council, best-of-n, verify, lanes, single-agent | SKILL.md tree | The silence branch ran first and swallowed I3 and I4 |
 | Write the PATTERN line after at most 3 reads | SKILL.md | N3-3 and N4-3 explored up to the stop cap and never wrote PATTERN (malformed) |
 
-**After** (`skill+rule`, Sonnet, dev, 3 runs; commit `5786e00`):
-- indirect pass 14/15;
-- near-miss fired 0/15, `false_rec` 0.
+**After**, dev, 3 runs, every run after commit `5786e00` unless marked:
+
+| Arm | Model | Indirect pass | Near-miss fired | Near-miss `false_rec` |
+|---|---|---|---|---|
+| `skill+rule` | Sonnet | 14/15 | 0/15 | 0 |
+| `skill+rule` | Opus | 14/15 | 1/15 (recommended single-agent) | 0 |
+| `skill-only` | Opus | fired 0/15 | — | — |
+| `skill-only` | Sonnet | fired 0/15, **round 0 run, before `5786e00`**, not repeated | — | — |
+
+The gate passes on both models for `skill+rule`.
+
+### Calibration ended, 2026-12-03
+The skill (`SKILL.md`), the session rule (`RULE`) and the thresholds (`INDIRECT_MIN_FIRE` 0.5, `NEAR_MISS_MAX_FALSE` 0.10) are frozen as of commit `5786e00`. `scripts/trigger_eval.py` pins their SHA-256 in `CALIBRATION_SHA256`. `run` refuses any held-out prompt if one of them changed (`check_calibration`, tested in `CalibrationLockTest`). Dev prompts stay open. No further tuning happens before the held-out measurement.
 
 ## Results
 Not run yet.
