@@ -2,19 +2,17 @@
 
 The workflow body is wrapped in an async function with the workflow globals (args, agent, phase)
 stubbed, and its return value is printed as JSON."""
-import json
 import os
 import shutil
-import subprocess
 import unittest
 
-from helpers import HOOKS
+from helpers import HOOKS, run_node
 
 VERIFY_JS = os.path.join(os.path.dirname(HOOKS), "workflows", "verify.js")
 HARNESS = """
 const body = require('fs').readFileSync(process.argv[1], 'utf8').replace('export const meta', 'const meta')
 const run = new (Object.getPrototypeOf(async function () {}).constructor)('args', 'agent', 'phase', 'log', body)
-const stub = JSON.parse(process.argv[2])
+const stub = JSON.parse(require('fs').readFileSync(0, 'utf8'))
 run(stub.args, async () => stub.result, () => {}, () => {})
   .then(r => console.log(JSON.stringify(r)))
   .catch(e => { console.log(JSON.stringify({ error: e.message })) })
@@ -32,9 +30,7 @@ class VerifyWorkflowTest(unittest.TestCase):
     ARGS = {"original_task": "Implement slugify.", "decisions": "- none"}
 
     def run_workflow(self, result, args=None):
-        stub = json.dumps({"args": self.ARGS if args is None else args, "result": result})
-        out = subprocess.run(["node", "-e", HARNESS, VERIFY_JS, stub], capture_output=True, text=True, check=True)
-        return json.loads(out.stdout)
+        return run_node(HARNESS, VERIFY_JS, {"args": self.ARGS if args is None else args, "result": result})
 
     def finding(self, severity):
         return {"file": "textkit/slug.py", "line": 2, "severity": severity, "issue": "x"}
@@ -68,9 +64,7 @@ class VerifyWorkflowTest(unittest.TestCase):
         self.assertEqual(out["findings"], clipped_findings(raw))
 
     def prompts(self, args):
-        stub = json.dumps({"args": args, "result": {"verdict": "PASS", "findings": []}})
-        out = subprocess.run(["node", "-e", PROMPT_HARNESS, VERIFY_JS, stub], capture_output=True, text=True, check=True)
-        return json.loads(out.stdout)
+        return run_node(PROMPT_HARNESS, VERIFY_JS, {"args": args, "result": {"verdict": "PASS", "findings": []}})
 
     def test_the_verifier_reads_the_diff_against_head_by_default(self):
         prompt = self.prompts(self.ARGS)["prompts"][0]

@@ -7,17 +7,16 @@ a throwing thunk or stage resolves to null instead of rejecting."""
 import json
 import os
 import shutil
-import subprocess
 import unittest
 
-from helpers import HOOKS, SCHEMA_STUB_JS
+from helpers import HOOKS, SCHEMA_STUB_JS, run_node
 
 REVIEW_JS = os.path.join(os.path.dirname(HOOKS), "workflows", "review.js")
 HARNESS = SCHEMA_STUB_JS + """
 const body = require('fs').readFileSync(process.argv[1], 'utf8').replace('export const meta', 'const meta')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('args', 'agent', 'phase', 'log', 'parallel', 'pipeline', body)
-const stub = JSON.parse(process.argv[2])
+const stub = JSON.parse(require('fs').readFileSync(0, 'utf8'))
 const calls = []
 const agent = async (prompt, opts) => {
   calls.push({ prompt, label: opts.label, agentType: opts.agentType })
@@ -57,9 +56,7 @@ class ReviewWorkflowTest(unittest.TestCase):
         base = {"review:security": {"findings": []}, "review:simplicity": {"findings": []},
                 "review:edge-case": {"findings": []}}
         base.update(results)
-        stub = json.dumps({"args": self.ARGS if args is None else args, "results": base})
-        out = subprocess.run(["node", "-e", HARNESS, REVIEW_JS, stub], capture_output=True, text=True, check=True)
-        return json.loads(out.stdout)
+        return run_node(HARNESS, REVIEW_JS, {"args": self.ARGS if args is None else args, "results": base})
 
     def test_no_findings_approves(self):
         out = self.run_workflow({})["result"]

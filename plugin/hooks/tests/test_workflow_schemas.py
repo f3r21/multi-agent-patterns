@@ -9,13 +9,12 @@ Each workflow runs under Node with a stub agent() that records the schema and th
 Some schemas are built at run time (the council ballot, the best-of-n judge), so they are collected
 from a real run rather than parsed. A call site the run did not reach fails the test, so a new
 agent() call cannot slip past the check."""
-import json
 import os
 import re
 import shutil
-import subprocess
 import unittest
 
+from helpers import run_node
 from test_best_of_n_workflow import LABELS, gen_args, report, sel_args
 from test_council_workflow import council_args, three_proposals
 from test_lanes_workflow import BASE, WORKFLOWS
@@ -84,10 +83,7 @@ RUNS = {
 
 def run(script):
     args, results = RUNS[script]
-    out = subprocess.run(["node", "-e", HARNESS, os.path.join(WORKFLOWS, script)],
-                         input=json.dumps({"args": args, "results": results}),
-                         capture_output=True, text=True, check=True)
-    return json.loads(out.stdout)["calls"]
+    return run_node(HARNESS, os.path.join(WORKFLOWS, script), {"args": args, "results": results})["calls"]
 
 
 def call_sites(script):
