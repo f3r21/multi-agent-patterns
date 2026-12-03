@@ -316,6 +316,10 @@ class ScopeTest(SuperTeamCase):
 
 
 class EntryTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def test_the_skill_opens_a_super_team_run(self):
         p = self.payload("pretooluse_skill_build_verify")
         p["tool_input"]["skill"] = "multi-agent-patterns:super-team"
@@ -422,6 +426,10 @@ class DiffBaseTest(SuperTeamCase):
 
 
 class HeadScopeTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     """Outside super-team runs nothing changes: verify and review bind to HEAD and take no diff_base."""
 
     def verify(self, **extra):

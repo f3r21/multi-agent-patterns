@@ -24,6 +24,10 @@ def review(verdict="APPROVE", findings=(), refuted=(), capped=0, capped_blocking
 
 
 class ReviewFlowTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def launch(self):
         self.assertExit(self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_review")), 0)
         self.assertExit(self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_review_launched")), 0)

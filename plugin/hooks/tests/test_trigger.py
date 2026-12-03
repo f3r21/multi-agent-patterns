@@ -63,9 +63,12 @@ class NotePromptTest(HookTestCase):
         return self.run_hook("on_verdict.py", self.payload("userpromptsubmit_task_notification",
                                                            prompt=prompt, session_id=sid))
 
+    def record(self, sid=S1):
+        return rs.load_run(self.root, sid)  # the session file, idle record included
+
     def test_prompt_naming_a_pattern_creates_an_idle_record(self):
         self.assertExit(self.submit("run the blind council on this"), 0)
-        record = self.run_state()
+        record = self.record()
         self.assertEqual(record["status"], "idle")
         self.assertEqual(record["prompt_named"], ["council"])
         with open(rs.run_path(self.root, S1)) as f:
@@ -75,13 +78,13 @@ class NotePromptTest(HookTestCase):
     def test_next_prompt_clears_the_names(self):
         self.submit("run the blind council")
         self.submit("thanks, now fix the typo")
-        self.assertEqual(self.run_state()["prompt_named"], [])
+        self.assertEqual(self.record()["prompt_named"], [])
 
     def test_notification_never_overwrites_the_last_prompt(self):
         self.submit("run the blind council")
         self.assertExit(self.submit("<task-notification><status>completed</status>"
                                     "<summary>parallel lanes done</summary></task-notification>"), 0)
-        self.assertEqual(self.run_state()["prompt_named"], ["council"])
+        self.assertEqual(self.record()["prompt_named"], ["council"])
 
     def test_prompt_without_names_writes_nothing(self):
         self.assertExit(self.submit("fix the typo in slug.py"), 0)
@@ -106,6 +109,15 @@ class IdleRecordTest(HookTestCase):
         self.assertEqual(run["run_id"], S1 + "-1")
         self.assertEqual(self.run_state()["status"], "active")
         self.assertFalse(os.path.isdir(rs.history_dir(self.root)))
+
+    def test_a_run_keeps_the_confirmation_of_the_prompt_that_opened_it(self):
+        # A hook's "launch it again" after the run ends must not need a new user prompt.
+        rs.note_prompt(self.root, S1, ["review"])
+        self.start_run(pattern="review")
+        rs.end(self.root, S1)
+        self.assertEqual(rs.named_in_last_prompt(self.root, S1), {"review"})
+        self.start_run(pattern="review")
+        self.assertEqual(rs.named_in_last_prompt(self.root, S1), {"review"})
 
     def test_idle_record_is_not_a_live_run(self):
         rs.note_prompt(self.root, S1, ["council"])

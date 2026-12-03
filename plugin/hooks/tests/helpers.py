@@ -14,6 +14,7 @@ import unittest
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HOOKS)
 from lib import run_state as rs  # noqa: E402
+from lib import trigger  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "payloads")
 FIXTURE_CWD = "/workspace/textkit-fixture"
@@ -130,8 +131,15 @@ class HookTestCase(unittest.TestCase):
         if mtime is not None:
             os.utime(path, (mtime, mtime))
 
+    def confirm(self, *patterns, sid=S1):
+        """Record, as on_verdict.py does, that the user's latest prompt named these patterns (all by default),
+        so a launch outside a run passes the confirmation gate (ADR-0011)."""
+        rs.note_prompt(self.root, sid, patterns or set(trigger.GATED.values()))
+
     def start_run(self, sid=S1, pattern="build-verify"):
         return rs.start(self.root, sid, pattern, self.root)
 
     def run_state(self, sid=S1):
-        return rs.load_run(self.root, sid)
+        """The session's run, or None. An idle record (ADR-0011) holds no run, so it reads as None."""
+        run = rs.load_run(self.root, sid)
+        return None if run is not None and run.get("status") == rs.IDLE else run

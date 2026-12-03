@@ -248,6 +248,11 @@ def start(root, sid, pattern, cwd):
             "verdict": None,
             "iterations": 0,
         }
+        # The user's latest prompt is still the latest after a run starts or ends: keep what it named, so a
+        # relaunch a hook asks for needs no new prompt (ADR-0011).
+        for key in ("prompt_named", "prompt_at"):
+            if existing is not None and key in existing:
+                run[key] = existing[key]
         _write(root, sid, run)
         return run
 

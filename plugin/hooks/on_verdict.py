@@ -219,8 +219,9 @@ if "<task-notification>" not in prompt:
     if payload.get("session_id"):
         try:
             rs.note_prompt(rs.project_root(payload), payload["session_id"], trigger.named_patterns(prompt))
-        except rs.StateError:
-            pass
+        except rs.StateError as e:
+            print("multi-agent-patterns: could not record the patterns this prompt names: {}".format(e),
+                  file=sys.stderr)
     done()
 run = rs.guarded_run(payload) or {}
 tool_use_id = tag(prompt, "tool-use-id")

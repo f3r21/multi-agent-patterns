@@ -20,6 +20,10 @@ def source(name):
 
 
 class WorkflowEntryTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def workflow_call(self, tool_input):
         p = self.payload("pretooluse_workflow_review", session_id=S1, tool_use_id="toolu_entry_01")
         p["tool_input"] = tool_input

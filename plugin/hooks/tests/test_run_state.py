@@ -7,6 +7,7 @@ from helpers import S1, S2, HookTestCase, rs
 
 class RunStartTest(HookTestCase):
     def test_model_invoked_skill_starts_run_and_tells_lead_how_to_end_it(self):
+        self.confirm()
         r = self.run_hook("on_run_entry.py", self.payload("pretooluse_skill_build_verify"))
         self.assertExit(r, 0)
         run = self.run_state()

@@ -102,6 +102,7 @@ class TeamOwnershipTest(HookTestCase):
 class LanesWorkflowTest(HookTestCase):
     def setUp(self):
         super().setUp()
+        self.confirm()
         self.write("textkit/counts.py", "def word_freq(text):\n    return {}\n")
         self.write(".gitignore", ".team/\n.claude/worktrees/\n*.log\n")
         git(self.root, "add", "-A")

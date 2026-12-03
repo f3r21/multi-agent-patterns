@@ -7,6 +7,10 @@ from lib.diff_hash import diff_hash
 
 
 class VerifyFlowTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def launch(self):
         self.assertExit(self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify")), 0)
         self.assertExit(self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_launched")), 0)

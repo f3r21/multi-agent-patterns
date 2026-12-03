@@ -81,6 +81,10 @@ class EvaluateTest(HookTestCase):
 
 
 class RunStartTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def write_settings(self, data):
         self.write(".claude/settings.json", json.dumps(data))
 
@@ -144,6 +148,10 @@ class RunStartTest(HookTestCase):
 
 
 class ReminderTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     """The run-start warning is drawn under the Skill/Workflow call that opened the run, where it is easy to miss
     (M3 layer (c) run). on_verdict.py repeats it once, as systemMessage only, at the run's next prompt."""
 
