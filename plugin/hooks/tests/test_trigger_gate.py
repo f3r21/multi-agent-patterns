@@ -1,8 +1,9 @@
 """Confirmation gate of on_run_entry.py (ADR-0011, G2): outside an active run, a plugin pattern Workflow or
 pattern Skill is refused unless the user's latest prompt names that pattern."""
 import os
+import re
 
-from helpers import S1, HookTestCase, rs
+from helpers import S1, HookTestCase, rs, trigger
 from test_council import COUNCIL, council_args
 from test_lanes import LANES, git
 
@@ -95,6 +96,30 @@ class RecommenderTest(HookTestCase):
         self.assertExit(r, 2)
         self.assertIn("verify not launched", r.stderr)
         self.assertIsNone(self.run_state())
+
+
+class SkillPhraseTest(HookTestCase):
+    """G6: every launch phrase the recommender hands the user confirms exactly its pattern."""
+
+    SKILL_MD = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                            "skills", "multi-agent-patterns", "SKILL.md")
+    PHRASE = re.compile(r'^- ([a-z-]+): To run it, reply: "([^"]+)"$', re.M)
+
+    def phrases(self):
+        with open(self.SKILL_MD, encoding="utf-8") as f:
+            return self.PHRASE.findall(f.read())
+
+    def test_every_phrase_names_exactly_its_pattern(self):
+        found = self.phrases()
+        self.assertEqual({p for p, _ in found}, {"lanes", "verify", "best-of-n", "council", "review"})
+        for pattern, phrase in found:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(trigger.named_patterns(phrase), {pattern})
+
+    def test_each_pattern_has_an_english_and_a_spanish_phrase(self):
+        found = self.phrases()
+        for pattern in {p for p, _ in found}:
+            self.assertEqual(sum(1 for p, _ in found if p == pattern), 2, pattern)
 
 
 class LanesGateTest(HookTestCase):
