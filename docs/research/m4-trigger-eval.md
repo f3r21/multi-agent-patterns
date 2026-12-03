@@ -115,5 +115,29 @@ Pass rule for each class:
 |---|---|---|---|
 | 2026-12-03 (review, before the freeze) | I2 (dev), I7 (held-out) | Dropped "until someone other than the author has checked it"; kept the risk and "not done until I'm sure" | The sentence described the verify mechanism, which made the indirect prompt too close to naming the pattern |
 
+## Calibration log (dev only)
+No prompt changed in these rounds. The skill's `description` is left alone: tuning it is option B, the one hardening round.
+
+### Round 1: Sonnet, dev, 2026-12-03
+**Before:**
+- `skill-only`: indirect fired 0/15.
+- `skill+rule`: indirect fired 11/15, pass 5/15.
+  - I1 → lanes 3/3.
+  - I2 (verify) never fired.
+  - I3 (best-of-n) → single-agent.
+  - I4 (council) → single-agent 3/3.
+  - I5 (review) → review 2/3.
+- Near-miss: `false_rec` 0, malformed 2 (N3-3 and N4-3 explored without writing PATTERN).
+
+**Changes:**
+| Change | Where | Reason |
+|---|---|---|
+| The rule also covers risky or hard-to-undo changes (data, migrations, deletions), even in one file (282 chars) | `on_session_start.py` `RULE` | I2 is a one-file data deletion, so neither "multi-file" nor "multi-option" applied and the skill never fired |
+| Council needs 2+ concrete options with trade-offs, a request to decide, and real consequences (cost, architecture, data, hard to undo); a style or trivial choice does not count | SKILL.md tree | I4 lists three providers with trade-offs and asks which, but got single-agent 3/3. The consequence clause keeps trivial choices such as N9 out |
+| Best-of-n needs several substantially different approaches plus a test or data to pick the best; minor variants do not count | SKILL.md tree | I3 asks for several approaches and has 40 labelled replies, but got single-agent |
+| Verify fires for a risky or hard-to-undo change, even in one file, when the user does not want it called done until checked | SKILL.md tree | I2: the old branch was blocked by the "fewer than ~3 files" silence rule, which came first |
+| `single-agent` applies only when no criterion is met; it is no longer a first-match silence rule or a tie-break. The tree order is now review, council, best-of-n, verify, lanes, single-agent | SKILL.md tree | The silence branch ran first and swallowed I3 and I4 |
+| Write the PATTERN line after at most 3 reads | SKILL.md | N3-3 and N4-3 explored up to the stop cap and never wrote PATTERN (malformed) |
+
 ## Results
 Not run yet.

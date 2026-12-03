@@ -2,7 +2,7 @@
 """SessionStart: inject the routing rule, or warn when a parent session's run would be orphaned.
 
 On startup, clear and compact it injects RULE, which tells the model to load the recommender skill
-before multi-file, multi-option or review work (ADR-0011). On fork and resume it keeps the logic below
+before multi-file, multi-option, review or risky work (ADR-0011). On fork and resume it keeps the logic below
 (ADR-0008 §3b).
 
 A fork gets a new session_id with no parent field, so its gates would silently fail open. This
@@ -17,9 +17,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
 
-RULE = ("Before multi-file, multi-option or review work, load the skill "
-        "multi-agent-patterns:multi-agent-patterns. It only recommends a pattern or a single agent "
-        "(the default); never launch a pattern the user has not named.")
+RULE = ("Before multi-file, multi-option or review work, or a risky or hard-to-undo change (data, migrations, "
+        "deletions) even in one file, load the skill multi-agent-patterns:multi-agent-patterns. It only recommends "
+        "a pattern or a single agent; never launch a pattern the user has not named.")
 
 
 def ancestor_args(max_depth=8):
