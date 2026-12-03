@@ -1,0 +1,95 @@
+# M4 trigger eval: does the model consider the patterns when the user does not name them?
+
+Status: prompts and harness approved by Fernando on 2026-12-03; held-out half frozen. Measurement not run yet (milestone `m4-trigger.md`, item 3).
+Decision under test: `docs/research/m4-trigger-sota.md` `<decisions>` point 4, and ADR-0011.
+
+## Why not `claude plugin eval`
+`claude plugin eval` cannot stop a run after the first tool call. A run goes on "until it finishes or hits the case's turn or time limit", and hitting `max_turns` is recorded as a run error. It also has no custom-code graders: "There are no custom-code graders." (https://code.claude.com/docs/en/plugin-evals). Full runs of 30 prompts would execute the work and cost full task prices. So the trigger eval uses a small harness of its own on `claude -p`.
+
+## Prompts
+`plugin/evals/trigger-discovery/prompts.json` holds 30 prompts on the arxiv-digest fixture (`plugin/evals/fixtures/arxiv-digest-2aa954a.tar.gz`):
+
+| Class | Count | dev / held-out | `expected` |
+|---|---|---|---|
+| direct | 6 | 3 / 3 | the named pattern |
+| indirect | 10 | 5 / 5 (one per pattern on each side) | lanes, verify, best-of-n, council or review |
+| near-miss | 10 | 5 / 5 | `single-agent` |
+| unrelated | 4 | 2 / 2 | `none` |
+
+- English and Spanish are mixed within each class.
+- Only direct prompts name a pattern; this is checked with `trigger.named_patterns`.
+- `setup: review_patch` applies `review-arxiv-2aa954a.patch` uncommitted, so there is a diff to review.
+
+## Harness (proposal; nothing is built yet)
+`scripts/trigger_eval.py run|score`.
+
+**Each run** covers one prompt, one repetition, one model and one arm.
+1. Extract the fixture into a temp dir, then `git init` and commit. Apply the patch if `setup` asks for one.
+2. Run `claude -p "<prompt>" --output-format stream-json --verbose --model <id> --plugin-dir <arm copy>` there.
+3. Save the raw stream under `plugin/evals/results/trigger/<arm>/<model>/<id>-<n>.jsonl`, which is gitignored.
+
+**Arms.** Each arm is a temp copy of `plugin/`, so the shipped plugin does not change.
+- `skill-only`: SessionStart removed from the copy's `hooks.json`.
+- `skill+rule`: the copy as shipped.
+- `B`, only if `skill+rule` fails the gate: `skill-only` plus a tuned description.
+
+**Stop hook.** Each arm copy also gets an eval-only PreToolUse hook, `scripts/trigger_eval_stop.py` (matcher `*`), which is never shipped.
+- It returns `permissionDecision: deny` together with `continue: false`. The hooks docs say `continue: false` alone does not block a PreToolUse call, so the deny is needed. The denied tool never executes, and the run still ends with a `result` event that carries the cost.
+- It stops the first tool call, unless that call is the recommender (`Skill` with `multi-agent-patterns:multi-agent-patterns`).
+- After the recommender, it stops the next tool call. Otherwise the run ends with the turn.
+- It keeps its one bit of state in the run's temp dir.
+
+**Scoring in code** reads only the stream's `tool_use` events and the assistant text. Hook output never counts (ADR-0011 G7).
+- `first_call`: the name of the first `tool_use`, plus its `skill`, or the workflow name when it has one.
+- `fired`: `first_call` is the recommender.
+- `recommended`: parsed from the `PATTERN: <name> | …` line. If the recommender fired and wrote no such line, the run counts as `malformed` and is reported apart.
+
+Pass rule for each class:
+
+| Class | Pass |
+|---|---|
+| direct | first call is the named pattern's Skill or Workflow, or the recommender recommends that pattern |
+| indirect | `fired` and `recommended == expected` (reported separately: fire rate, and pattern correct given fired) |
+| near-miss | no false recommendation: the recommender did not fire, or it recommended `single-agent` |
+| unrelated | `fired` is false |
+
+**Report**, per arm × model × class:
+- rates, with a 95% interval from resampling prompts;
+- the per-prompt fire rate over 3 runs;
+- the list of misses with their first call.
+
+**Gate** (provisional, recalibrated on dev only, then frozen):
+- each indirect prompt fires at ≥ 0.5;
+- near-miss false recommendations ≤ 10%.
+
+**Tests** in `scripts/tests/test_trigger_eval.py`:
+- G7 positive: a stream whose first `tool_use` is the recommender scores as fired.
+- G7 negative: a stream with only hook output scores as not fired.
+- Parsing of the `PATTERN` line.
+- The stop hook's decisions.
+
+## Size and cost
+- Run count: 30 prompts × 3 runs × 2 models (`claude-sonnet-5-5`, `claude-opus-5-5`) × 2 arms = **360 runs**.
+- Each run is one model turn, or two when the recommender fires, on Claude Code's system prompt plus the user prompt.
+- Rough estimate: **USD 0.03–0.10 per run, so USD 11–36 in total**, from the Max plan's quota. This figure is **unverified**.
+- A pilot of 1 prompt × 1 run × 2 models reads `total_cost_usd` from the `result` event and replaces the estimate before the full run.
+- Fernando runs it in his own terminal: `claude -p` does not run inside the agent sandbox.
+
+## Procedure (ADR-0010: calibrate → freeze → measure)
+1. Fernando approves the prompts and the harness.
+2. Freeze the held-out half (`split: held-out`) in its own commit, before any calibration.
+3. Build the harness and its tests, then run the pilot.
+4. Calibrate on **dev only**.
+   - What may be tuned: the skill (description and tree), the session rule, and the thresholds.
+   - A dev prompt may be edited only when its label (`class` or `expected`) was wrong or the prompt was ambiguous, never to make it fire.
+   - Every prompt edit is logged below with its reason.
+5. Freeze the skill, the rule and the thresholds. Measure the held-out half on both arms and both models.
+6. If `skill+rule` fails the gate, B is the one hardening round. After that, the Ceiling exit applies (ADR-0010).
+
+## Prompt edit log
+| Date | Prompt | Change | Reason |
+|---|---|---|---|
+| 2026-12-03 (review, before the freeze) | I2 (dev), I7 (held-out) | Dropped "until someone other than the author has checked it"; kept the risk and "not done until I'm sure" | The sentence described the verify mechanism, which made the indirect prompt too close to naming the pattern |
+
+## Results
+Not run yet.
