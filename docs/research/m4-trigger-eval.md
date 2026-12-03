@@ -133,11 +133,15 @@ No prompt changed in these rounds. The skill's `description` is left alone: tuni
 | Change | Where | Reason |
 |---|---|---|
 | The rule also covers risky or hard-to-undo changes (data, migrations, deletions), even in one file (282 chars) | `on_session_start.py` `RULE` | I2 is a one-file data deletion, so neither "multi-file" nor "multi-option" applied and the skill never fired |
-| Council needs 2+ concrete options with trade-offs, a request to decide, and real consequences (cost, architecture, data, hard to undo); a style or trivial choice does not count | SKILL.md tree | I4 lists three providers with trade-offs and asks which, but got single-agent 3/3. The consequence clause keeps trivial choices such as N9 out |
+| Council needs 2+ concrete options with trade-offs, a request to decide, and real consequences (cost, architecture, data, hard to undo); a style or trivial choice does not count | SKILL.md tree | I4 lists three providers with trade-offs and asks which, but got single-agent 3/3. The consequence clause keeps style or trivial choices out |
 | Best-of-n needs several substantially different approaches plus a test or data to pick the best; minor variants do not count | SKILL.md tree | I3 asks for several approaches and has 40 labelled replies, but got single-agent |
 | Verify fires for a risky or hard-to-undo change, even in one file, when the user does not want it called done until checked | SKILL.md tree | I2: the old branch was blocked by the "fewer than ~3 files" silence rule, which came first |
 | `single-agent` applies only when no criterion is met; it is no longer a first-match silence rule or a tie-break. The tree order is now review, council, best-of-n, verify, lanes, single-agent | SKILL.md tree | The silence branch ran first and swallowed I3 and I4 |
 | Write the PATTERN line after at most 3 reads | SKILL.md | N3-3 and N4-3 explored up to the stop cap and never wrote PATTERN (malformed) |
+
+**After** (`skill+rule`, Sonnet, dev, 3 runs; commit `5786e00`):
+- indirect pass 14/15;
+- near-miss fired 0/15, `false_rec` 0.
 
 ## Results
 Not run yet.
