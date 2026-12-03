@@ -87,9 +87,16 @@ Pass rule for each class:
 
 ## Size and cost
 - Run count: 30 prompts × 3 runs × 2 models (`claude-sonnet-5-5`, `claude-opus-5-5`) × 2 arms = **360 runs**.
-- Each run is one model turn, or two when the recommender fires, on Claude Code's system prompt plus the user prompt.
-- Rough estimate: **USD 0.03–0.10 per run, so USD 11–36 in total**, from the Max plan's quota. This figure is **unverified**.
-- A pilot of 1 prompt × 1 run × 2 models reads `total_cost_usd` from the `result` event and replaces the estimate before the full run.
+- **Pilot, 2026-12-03** (I1, `skill+rule`, 1 run per model): both models fired, recommended `lanes`, malformed 0. Measured `total_cost_usd`: **USD 0.072 per run on Sonnet, USD 0.146 on Opus**.
+- Estimate, taking the pilot as the per-run cost (an upper bound: I1 fired and explored up to the cap, while a run stopped at its first call costs less). Each half is 15 prompts × 3 runs × 2 arms = 90 runs per model:
+
+| Scope | Sonnet | Opus | Total |
+|---|---|---|---|
+| dev half (90 runs per model) | USD 6.5 | USD 13.1 | **≈ USD 19.6** |
+| held-out half (90 runs per model) | USD 6.5 | USD 13.1 | **≈ USD 19.6** |
+| all 360 runs | USD 13.0 | USD 26.3 | **≈ USD 39.2** |
+
+- The pilot figure replaces the earlier USD 11–36 guess, which was unverified. Recalibration rounds on dev repeat the dev cost. The runs draw on the Max plan's quota.
 - Fernando runs it in his own terminal: `claude -p` does not run inside the agent sandbox.
 
 ## Procedure (ADR-0010: calibrate → freeze → measure)

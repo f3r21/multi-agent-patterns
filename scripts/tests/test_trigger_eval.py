@@ -145,6 +145,19 @@ class GateTest(unittest.TestCase):
         self.assertFalse(te.gate(near(4))["near_miss_ok"])
 
 
+class ReportTest(unittest.TestCase):
+    def rows(self, cls, false_rec):
+        return [{"id": "X", "class": cls, "file": "X-1.jsonl", "first_call": "Read", "fired": False,
+                 "pass": True, "false_rec": false_rec, "malformed": False}]
+
+    def test_false_rec_is_reported_for_near_miss_only(self):
+        self.assertEqual(te.class_summary("near-miss", self.rows("near-miss", True))["false_rec"], 1.0)
+        for cls in ("direct", "indirect", "unrelated"):
+            summary = te.class_summary(cls, self.rows(cls, True))
+            self.assertIsNone(summary["false_rec"])
+            self.assertIn("false_rec —", te.format_class(cls, summary))
+
+
 class FreezeTest(unittest.TestCase):
     def prompts(self, i7="frozen text", i2="dev text"):
         return [{"id": "I2", "split": "dev", "prompt": i2}, {"id": "I7", "split": "held-out", "prompt": i7}]

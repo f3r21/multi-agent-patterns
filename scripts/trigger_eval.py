@@ -212,6 +212,24 @@ def collect(split=None):
     return rows
 
 
+def class_summary(cls, sub):
+    """Rates for one class. false_rec is only meaningful for near-miss prompts; elsewhere it is None."""
+    fired = [r for r in sub if r["fired"]]
+    return {
+        "runs": len(sub), "pass": sum(r["pass"] for r in sub) / len(sub), "pass_95": interval(sub, "pass"),
+        "fired": len(fired) / len(sub),
+        "correct_given_fired": sum(r["pass"] for r in fired) / len(fired) if fired and cls == "indirect" else None,
+        "false_rec": sum(r["false_rec"] for r in sub) / len(sub) if cls == "near-miss" else None,
+        "malformed": sum(r["malformed"] for r in sub),
+        "misses": ["{} ({})".format(r["file"], r["first_call"]) for r in sub if not r["pass"]]}
+
+
+def format_class(cls, c):
+    false_rec = "—" if c["false_rec"] is None else "{:.2f}".format(c["false_rec"])
+    return "  {:<10} runs {:>3}  pass {:.2f} [{:.2f}-{:.2f}]  fired {:.2f}  false_rec {}  malformed {}".format(
+        cls, c["runs"], c["pass"], c["pass_95"][0], c["pass_95"][1], c["fired"], false_rec, c["malformed"])
+
+
 def cmd_score(args):
     rows = collect(args.split)
     groups = collections.defaultdict(list)
@@ -219,18 +237,9 @@ def cmd_score(args):
         groups[(r["arm"], r["model"], r["split"])].append(r)
     report = []
     for (arm, model, split), group in sorted(groups.items()):
-        classes = {}
-        for cls in ("direct", "indirect", "near-miss", "unrelated"):
-            sub = [r for r in group if r["class"] == cls]
-            if not sub:
-                continue
-            fired = [r for r in sub if r["fired"]]
-            classes[cls] = {
-                "runs": len(sub), "pass": sum(r["pass"] for r in sub) / len(sub), "pass_95": interval(sub, "pass"),
-                "fired": len(fired) / len(sub),
-                "correct_given_fired": sum(r["pass"] for r in fired) / len(fired) if fired and cls == "indirect" else None,
-                "false_rec": sum(r["false_rec"] for r in sub) / len(sub), "malformed": sum(r["malformed"] for r in sub),
-                "misses": ["{} ({})".format(r["file"], r["first_call"]) for r in sub if not r["pass"]]}
+        classes = {cls: class_summary(cls, [r for r in group if r["class"] == cls])
+                   for cls in ("direct", "indirect", "near-miss", "unrelated")
+                   if any(r["class"] == cls for r in group)}
         costs = [r["cost_usd"] for r in group if r["cost_usd"] is not None]
         report.append({"arm": arm, "model": model, "split": split, "classes": classes, "gate": gate(group),
                        "usd_total": round(sum(costs), 4), "runs_with_cost": len(costs)})
@@ -240,8 +249,7 @@ def cmd_score(args):
     for g in report:
         print("== {arm} | {model} | {split} | USD {usd_total} over {runs_with_cost} runs".format(**g))
         for cls, c in g["classes"].items():
-            print("  {:<10} runs {:>3}  pass {:.2f} [{:.2f}-{:.2f}]  fired {:.2f}  false_rec {:.2f}  malformed {}".format(
-                cls, c["runs"], c["pass"], c["pass_95"][0], c["pass_95"][1], c["fired"], c["false_rec"], c["malformed"]))
+            print(format_class(cls, c))
             for miss in c["misses"]:
                 print("      miss: " + miss)
         print("  gate:", json.dumps(g["gate"]))
