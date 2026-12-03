@@ -10,6 +10,10 @@ hook re-derives the labels and re-counts the vote (ADR-0004, lib/council.py).
 A plugin workflow launched other than by name (a resume, or a copy of its script via scriptPath or
 script) is refused, run or no run: it would skip this hook and the result hook (run wf_45c234f9-11e).
 
+Confirmation gate (ADR-0011): outside an active run, a pattern Workflow or pattern Skill is refused unless
+the user's latest prompt names that pattern (on_verdict.py records it). The recommender and fleet skills
+open no run and are never gated.
+
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
 import glob
@@ -26,6 +30,7 @@ from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
 from lib import sandbox_check  # noqa: E402
 from lib import super_team  # noqa: E402
+from lib import trigger  # noqa: E402
 from lib import worktrees as wt  # noqa: E402
 
 
@@ -62,10 +67,43 @@ def plugin_workflow(tool_input):
     return None
 
 
+def deny(short, reason):
+    rs.block("{} not launched: {}".format(short, reason))
+
+
 def refuse_unnamed(short):
-    rs.block('{0} not launched: plugin pattern workflows must be launched by name (Workflow name '
-             '"{1}{0}") without scriptPath, script or resumeFromRunId, so the plugin hooks can check and '
-             'record them. Relaunch it by name with the same args.'.format(short, rs.PREFIX))
+    deny(short, 'plugin pattern workflows must be launched by name (Workflow name "{0}{1}") without '
+                'scriptPath, script or resumeFromRunId, so the plugin hooks can check and record them. '
+                'Relaunch it by name with the same args.'.format(rs.PREFIX, short))
+
+
+def unblock(short):
+    pattern = trigger.GATED[short]
+    return ('Recommend it with the {0}multi-agent-patterns skill and let the user confirm: their message must '
+            'name the pattern (for example "{1}") or type /{0}{2}.'.format(
+                rs.PREFIX, trigger.ALIASES[pattern][0], short))
+
+
+def confirmation_gate(payload, short):
+    """ADR-0011: outside an active run, a pattern launch needs the user's latest prompt to name the pattern.
+    Runs after refuse_unnamed (a copy or a resume is refused even when confirmed) and before guarded_run and
+    every side effect (run start, worktrees). An unreadable record is never overwritten here: it may hold
+    an active run."""
+    sid = payload.get("session_id")
+    if not sid:
+        deny(short, "the hook payload has no session_id, so the user's confirmation cannot be read. "
+             + unblock(short))
+    root = rs.project_root(payload)
+    try:
+        if rs.active_run(payload):
+            return
+        named = rs.named_in_last_prompt(root, sid)
+    except rs.StateError as e:
+        deny(short, "{}. The user must delete {} (the hooks never overwrite it: it may hold an active run). "
+             "Then: {}".format(e, rs.run_path(root, sid), unblock(short)))
+    if trigger.GATED[short] not in named:
+        deny(short, "the user's latest message does not name the '{}' pattern. {}".format(
+            trigger.GATED[short], unblock(short)))
 
 
 payload = rs.read_payload()
@@ -84,8 +122,12 @@ else:
 if not name.startswith(rs.PREFIX):
     sys.exit(0)
 short = name[len(rs.PREFIX):]
+if short in trigger.NO_RUN:
+    sys.exit(0)  # the recommender and the fleet skill launch nothing: no run, no gate (ADR-0011)
 if payload.get("tool_name") == "Workflow" and (payload.get("tool_input") or {}).get("resumeFromRunId"):
     refuse_unnamed(short)
+if event == "PreToolUse" and short in trigger.GATED:
+    confirmation_gate(payload, short)  # a typed command (UserPromptExpansion) is the user's word
 # A typed /verify or /review cannot bind a tool_use_id, so only the Workflow tool call opens its run.
 if short in rs.EPHEMERAL and event == "UserPromptExpansion":
     sys.exit(0)

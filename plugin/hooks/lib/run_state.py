@@ -21,6 +21,8 @@ RUN_CTL = os.path.join(HOOKS_DIR, "run_ctl.py")
 EPHEMERAL = ("verify", "review", "lanes", "best-of-n", "best-of-n-select", "council")
 # Of those, the ones whose agents work in worktrees and whose result a hook applies (ADR-0002, ADR-0003).
 WORKTREE_WORKFLOWS = ("lanes", "best-of-n", "best-of-n-select")
+# Status of a session record that holds no run, only what the user's latest prompt named (ADR-0011).
+IDLE = "idle"
 
 
 class StateError(Exception):
@@ -231,8 +233,8 @@ def start(root, sid, pattern, cwd):
         if is_live(existing):
             raise StateError("a run is already active for session {} (pattern {})".format(sid, existing.get("pattern")))
         run_id = _next_run_id(root, sid, existing)
-        if existing is not None:
-            _archive(root, sid, existing)
+        if existing is not None and existing.get("status") != IDLE:
+            _archive(root, sid, existing)  # an idle record is not a run: it is replaced, never archived
         run = {
             "run_id": run_id,
             "session_id": sid,
@@ -246,6 +248,11 @@ def start(root, sid, pattern, cwd):
             "verdict": None,
             "iterations": 0,
         }
+        # The user's latest prompt is still the latest after a run starts or ends: keep what it named, so a
+        # relaunch a hook asks for needs no new prompt (ADR-0011).
+        for key in ("prompt_named", "prompt_at"):
+            if existing is not None and key in existing:
+                run[key] = existing[key]
         _write(root, sid, run)
         return run
 
@@ -258,6 +265,30 @@ def update(root, sid, fn):
         fn(run)
         _write(root, sid, run)
         return run
+
+
+def note_prompt(root, sid, named):
+    """Record which patterns the user's latest prompt names (ADR-0011): names only, never the text. Outside
+    a run this is an idle record. Nothing is written when there is nothing to record or to clear, so a
+    project where no prompt names a pattern never gets a .team/ directory."""
+    named = sorted(named)
+    if not named and not os.path.exists(run_path(root, sid)):
+        return
+    with locked(root):
+        record = load_run(root, sid)
+        if record is None:
+            if not named:
+                return
+            record = {"session_id": sid, "status": IDLE, "started_at": time.time()}
+        elif not named and not record.get("prompt_named"):
+            return
+        record.update(prompt_named=named, prompt_at=time.time())
+        _write(root, sid, record)
+
+
+def named_in_last_prompt(root, sid):
+    record = load_run(root, sid)
+    return set((record or {}).get("prompt_named") or [])
 
 
 def end(root, sid):

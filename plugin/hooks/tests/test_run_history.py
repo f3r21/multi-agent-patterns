@@ -8,6 +8,10 @@ from helpers import S1, S3, HookTestCase, rs
 
 
 class RunHistoryTest(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def history(self):
         out = {}
         for path in glob.glob(os.path.join(rs.history_dir(self.root), "*.json")):

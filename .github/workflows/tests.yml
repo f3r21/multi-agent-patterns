@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # trigger_eval's FreezeTest reads the frozen commit with git show
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -19,3 +21,5 @@ jobs:
           node-version: "20"
       - name: Hook and workflow unit tests
         run: python3 -m unittest discover -s plugin/hooks/tests
+      - name: Eval script tests
+        run: python3 -m unittest discover -s scripts/tests

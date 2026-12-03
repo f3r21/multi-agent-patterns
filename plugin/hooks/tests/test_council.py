@@ -59,6 +59,10 @@ DEFAULT_SEATS = [{"model": "opus", "effort": "high", "stance": "pragmatist"},
 
 
 class CouncilHookCase(HookTestCase):
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
     def launch(self, args, tool_use_id=LAUNCH_ID):
         p = self.payload("pretooluse_workflow_review", session_id=S1, tool_use_id=tool_use_id)
         p["tool_input"] = {"name": COUNCIL, "args": args}

@@ -16,6 +16,9 @@ the fallback, for two reasons: it cuts <result> at about 8000 characters (v2.1.3
 < and > inside it as &lt; and &gt; (council-mechanics run 3: a 1200-character decision arrived as 1206).
 The fallback undoes that escaping before parsing.
 
+Every prompt that is not a notification: record which patterns it names, as names only, in the session's
+file (an idle record outside a run), for the confirmation gate of on_run_entry.py (ADR-0011).
+
 Every prompt (not only notifications): the first one in a run that the sandbox does not protect repeats the
 run-start sandbox warning as systemMessage, for the user only. The run-start copy is drawn under the tool call
 that opened the run, where it is easy to miss (M3 layer (c) run)."""
@@ -32,6 +35,7 @@ from lib import council  # noqa: E402
 from lib import lanes  # noqa: E402
 from lib import sandbox_check  # noqa: E402
 from lib import super_team  # noqa: E402
+from lib import trigger  # noqa: E402
 
 SEVERITIES = ("blocker", "major", "nit")  # most severe first
 BLOCKING = ("blocker", "major")
@@ -211,6 +215,13 @@ payload = rs.read_payload()
 reminder = sandbox_reminder(payload)
 prompt = payload.get("prompt") or ""
 if "<task-notification>" not in prompt:
+    # Only the user's own prompt confirms a pattern launch (ADR-0011). Never blocks ordinary work.
+    if payload.get("session_id"):
+        try:
+            rs.note_prompt(rs.project_root(payload), payload["session_id"], trigger.named_patterns(prompt))
+        except rs.StateError as e:
+            print("multi-agent-patterns: could not record the patterns this prompt names: {}".format(e),
+                  file=sys.stderr)
     done()
 run = rs.guarded_run(payload) or {}
 tool_use_id = tag(prompt, "tool-use-id")

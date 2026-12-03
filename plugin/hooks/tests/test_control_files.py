@@ -1,7 +1,7 @@
 """Control-file protection (ADR-0008 §6)."""
 import os
 
-from helpers import HookTestCase, rs
+from helpers import S1, HookTestCase, rs
 
 LEAD_END = 'python3 "{}" end --session {}'
 
@@ -18,9 +18,28 @@ class EditWriteTest(HookTestCase):
     def test_edit_in_session_without_run_allowed(self):
         self.assertExit(self.run_hook("gate_control_files.py", self.payload("pretooluse_edit_no_run_session")), 0)
 
-    def test_write_into_team_dir_allowed_without_run(self):
-        p = self.payload("pretooluse_edit_team_dir", session_id="00000000-0000-4000-8000-000000000002")
-        self.assertExit(self.run_hook("gate_control_files.py", p), 0)
+    def test_write_or_edit_to_the_session_record_outside_a_run_blocked(self):
+        # ADR-0011 (G8): a self-written prompt_named would be a self-confirmation, so .team/ is protected
+        # in every session, not only during a run.
+        for tool in ("Write", "Edit"):
+            p = self.payload("pretooluse_edit_team_dir", tool_name=tool)
+            r = self.run_hook("gate_control_files.py", p)
+            self.assertExit(r, 2)
+            self.assertIn(".team/runs/", r.stderr)
+        self.assertIsNone(rs.load_run(self.root, S1))
+
+    def test_hooks_still_write_the_record(self):
+        self.run_hook("gate_control_files.py", self.payload("pretooluse_edit_team_dir"))
+        r = self.run_hook("on_verdict.py", self.payload("userpromptsubmit_task_notification",
+                                                        prompt="run the blind council"))
+        self.assertExit(r, 0)
+        self.assertEqual(rs.load_run(self.root, S1)["prompt_named"], ["council"])
+
+    def test_bash_touching_team_dir_outside_a_run_blocked(self):
+        p = self.payload("pretooluse_bash_workflow_subagent")
+        p["tool_input"]["command"] = "echo '{}' > .team/runs/x.json"
+        del p["agent_id"], p["agent_type"]
+        self.assertExit(self.run_hook("gate_control_files.py", p), 2)
 
 
 class BashTest(HookTestCase):

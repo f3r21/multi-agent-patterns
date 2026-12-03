@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""SessionStart (fork/resume): warn when a parent session's run would be orphaned (ADR-0008 §3b).
+"""SessionStart: inject the routing rule, or warn when a parent session's run would be orphaned.
+
+On startup, clear and compact it injects RULE, which tells the model to load the recommender skill
+before multi-file, multi-option, review or risky work (ADR-0011). On fork and resume it keeps the logic below
+(ADR-0008 §3b).
 
 A fork gets a new session_id with no parent field, so its gates would silently fail open. This
 hook resolves parent candidates in order (the --resume argument of an ancestor claude process,
@@ -12,6 +16,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import run_state as rs  # noqa: E402
+
+RULE = ("Before multi-file, multi-option or review work, or a risky or hard-to-undo change (data, migrations, "
+        "deletions) even in one file, load the skill multi-agent-patterns:multi-agent-patterns. It only recommends "
+        "a pattern or a single agent; never launch a pattern the user has not named.")
 
 
 def ancestor_args(max_depth=8):
@@ -66,6 +74,9 @@ def parent_candidates(payload, proc_args):
 
 def main(proc_args=None):
     payload = rs.read_payload()
+    if payload.get("source") in ("startup", "clear", "compact"):
+        rs.emit_context("SessionStart", RULE)
+        return
     if payload.get("source") not in ("fork", "resume") or not payload.get("session_id"):
         return
     root, sid = rs.project_root(payload), payload["session_id"]

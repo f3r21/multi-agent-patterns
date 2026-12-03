@@ -23,6 +23,7 @@ def git(root, *args):
 class BestOfNTest(HookTestCase):
     def setUp(self):
         super().setUp()
+        self.confirm()
         self.write(".gitignore", ".team/\n.claude/worktrees/\nhidden/\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "ignore hidden")

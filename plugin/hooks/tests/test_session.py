@@ -56,17 +56,50 @@ class ForkTest(HookTestCase):
         self.assertExit(r, 0)
         self.assertEqual(r.stdout.strip(), "")
 
-    def test_startup_is_ignored(self):
+    def test_startup_with_a_parent_run_gets_the_rule_not_the_adopt_hint(self):
         self.start_run()
+        self.touch_transcripts(S1, S3)
         p = self.fork_payload()
         p["source"] = "startup"
-        self.assertEqual(self.run_hook("on_session_start.py", p).stdout.strip(), "")
+        ctx = self.context(self.run_hook("on_session_start.py", p))
+        self.assertEqual(ctx, load_session_start().RULE)
+        self.assertNotIn("adopt", ctx)
 
     def test_resume_of_own_run_is_silent(self):
         self.start_run(sid=S3)
         p = self.fork_payload()
         p["source"] = "resume"
         self.assertEqual(self.run_hook("on_session_start.py", p).stdout.strip(), "")
+
+
+class SessionRuleTest(HookTestCase):
+    """G3 (ADR-0011): the routing rule is injected on startup, clear and compact, never on resume or fork."""
+
+    def start_payload(self, source):
+        p = self.payload("sessionstart_fork", session_id=S2,
+                         transcript_path=os.path.join(self.root, "..", "no-projects", S2 + ".jsonl"))
+        p["source"] = source
+        return p
+
+    def test_rule_is_short_and_names_the_skill(self):
+        rule = load_session_start().RULE
+        self.assertLessEqual(len(rule), 300)
+        self.assertIn("multi-agent-patterns:multi-agent-patterns", rule)
+
+    def test_startup_clear_and_compact_emit_the_rule(self):
+        rule = load_session_start().RULE
+        for source in ("startup", "clear", "compact"):
+            with self.subTest(source=source):
+                r = self.run_hook("on_session_start.py", self.start_payload(source))
+                self.assertExit(r, 0)
+                self.assertEqual(self.context(r), rule)
+
+    def test_resume_and_fork_do_not_emit_the_rule(self):
+        for source in ("resume", "fork"):
+            with self.subTest(source=source):
+                r = self.run_hook("on_session_start.py", self.start_payload(source))
+                self.assertExit(r, 0)
+                self.assertEqual(r.stdout.strip(), "")
 
 
 class SessionEndAndRunCtlTest(HookTestCase):
