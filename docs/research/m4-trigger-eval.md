@@ -1,6 +1,6 @@
 # M4 trigger eval: does the model consider the patterns when the user does not name them?
 
-Status: prompts and harness approved by Fernando on 2026-12-03; held-out half frozen. Measurement not run yet (milestone `m4-trigger.md`, item 3).
+Status: **measured on 2026-12-03.** The calibration was frozen at commit `1e7efdf`, and the held-out half passes the gate on both models with `skill+rule` (milestone `m4-trigger.md`, item 3).
 Decision under test: `docs/research/m4-trigger-sota.md` `<decisions>` point 4, and ADR-0011.
 
 ## Why not `claude plugin eval`
@@ -154,4 +154,54 @@ The gate passes on both models for `skill+rule`.
 The skill (`SKILL.md`), the session rule (`RULE`) and the thresholds (`INDIRECT_MIN_FIRE` 0.5, `NEAR_MISS_MAX_FALSE` 0.10) are frozen as of commit `5786e00`. `scripts/trigger_eval.py` pins their SHA-256 in `CALIBRATION_SHA256`. `run` refuses any held-out prompt if one of them changed (`check_calibration`, tested in `CalibrationLockTest`). Dev prompts stay open. No further tuning happens before the held-out measurement.
 
 ## Results
-Not run yet.
+Held-out half, measured with the calibration frozen at commit `1e7efdf`: 15 prompts × 3 runs per arm and model. Rates come from `scripts/trigger_eval.py score --split held-out`.
+
+### Answer to M4's question
+**Yes, with the session rule.**
+- With `skill+rule`, the model loaded the recommender on every indirect held-out prompt (15/15 on each model) and recommended the expected pattern every time.
+- With `skill-only`, it never loaded the recommender: 0/15 on each model. The skill alone does not get discovered.
+- No near-miss prompt produced a false recommendation.
+
+### Held-out
+| Arm | Model | Direct pass | Indirect fired | Indirect pass | Near-miss fired | Near-miss `false_rec` | Unrelated fired | Gate | USD (45 runs) |
+|---|---|---|---|---|---|---|---|---|---|
+| `skill+rule` | Sonnet | 6/9 | 15/15 | **15/15** | 1/15 (recommended single-agent) | **0** | 0/6 | pass | 2.42 |
+| `skill+rule` | Opus | 7/9 | 15/15 | **15/15** | 0/15 | **0** | 0/6 | pass | 4.80 |
+| `skill-only` | Sonnet | 9/9 | 0/15 | 0/15 | 0/15 | 0 | 0/6 | fail (every indirect prompt below 0.5) | 1.95 |
+| `skill-only` | Opus | 9/9 | 0/15 | 0/15 | 0/15 | 0 | 0/6 | fail (every indirect prompt below 0.5) | 3.86 |
+
+Indirect pass by pattern, held-out, `skill+rule`: lanes (I6), verify (I7), best-of-n (I8), council (I9) and review (I10) each 3/3 on both models. With `skill-only`, every one is 0/3.
+
+### Dev, for reference
+These numbers were used to calibrate, so they are not the measurement.
+
+| Arm | Model | Direct pass | Indirect pass | Near-miss `false_rec` | Note |
+|---|---|---|---|---|---|
+| `skill+rule` | Sonnet | 8/9 | 14/15 | 0 | after `5786e00` |
+| `skill+rule` | Opus | 8/9 | 14/15 | 0 | after `5786e00` |
+| `skill-only` | Sonnet | 9/9 | 0/15 | 0 | round 0, before `5786e00` |
+| `skill-only` | Opus | 9/9 | 0/15 | 0 | after `5786e00` |
+
+### Finding: the session rule delays direct launches of parallel lanes
+When the user named the pattern, `skill+rule` loaded the pattern skill less often than `skill-only`.
+
+| Prompt | Split | `skill+rule` Sonnet | `skill+rule` Opus | `skill-only` (both models) |
+|---|---|---|---|---|
+| D6 "Hazlo con carriles paralelos…" | held-out | 0/3 | 1/3 | 3/3 |
+| D1 "Use parallel lanes…" | dev | 2/3 | 2/3 | 3/3 |
+
+- **What the misses did:** in every miss the first call was `Bash`. The model explored the repo before loading `parallel-lanes`.
+- **Other direct prompts:** they passed 3/3 in both arms (verify, review, best-of-n, council).
+- **Effect on the gate:** none. Direct prompts are not part of the gate, so the measured result above stands.
+- **Effect on use:** it is a real regression. A user who names the lanes pattern gets exploration first, not the pattern.
+- **Likely cause:** the rule says "before multi-file … work, load the recommender" but does not say what to do when the user already named a pattern, and the lanes prompts are the most multi-file ones.
+- **Not fixed here:** the skill, the rule and the thresholds stay frozen. The follow-up is `docs/milestones/m4-direct-launch-regression.md`. Any change to the rule needs a new measurement.
+
+### Cost
+| | Sonnet | Opus |
+|---|---|---|
+| Held-out, `skill+rule` (45 runs) | USD 2.42 | USD 4.80 |
+| Held-out, `skill-only` (45 runs) | USD 1.95 | USD 3.86 |
+| Per run, held-out `skill+rule` | ≈ USD 0.054 | ≈ USD 0.107 |
+
+The whole held-out measurement (180 runs) cost about USD 13.0, below the USD 19.6 estimate made from the pilot.
