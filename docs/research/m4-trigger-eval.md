@@ -51,8 +51,10 @@ The pilot checks three things:
 **Stop hook.** Each arm copy also gets an eval-only PreToolUse hook, `scripts/trigger_eval_stop.py` (matcher `*`), which is never shipped.
 - It returns `permissionDecision: deny` together with `continue: false`. The hooks docs say `continue: false` alone does not block a PreToolUse call, so the deny is needed. The denied tool never executes, and the run still ends with a `result` event that carries the cost.
 - It stops the first tool call, unless that call is the recommender (`Skill` with `multi-agent-patterns:multi-agent-patterns`).
-- After the recommender, it stops the next tool call. Otherwise the run ends with the turn.
-- It keeps its one bit of state in the run's temp dir.
+- After the recommender, Read, Glob and Grep run. Any other tool is denied *without* `continue: false`, with the reason "read-only: use Read/Glob/Grep", so the model goes on to its PATTERN line.
+- The run stops (deny + `continue: false`) at the first call after a PATTERN line appears in the model's top-level text, which the hook reads from `transcript_path`. It also stops at the 9th call after the recommender (cap 8). A turn that ends without another call ends the run on its own.
+- It keeps the count of calls after the recommender in the run's temp dir (`TRIGGER_EVAL_STATE`).
+- Why: in the pilot of 2026-12-03 (I1, both models), the recommender fired, and then the model wanted to explore the repo (Bash `git ls-files`, reading ADRs) before writing PATTERN. The old rule stopped that call, so no PATTERN line arrived (`malformed`). This was a harness defect, not a skill result. Scoring is unchanged.
 
 **Scoring in code** reads only the stream's `tool_use` events and the assistant text. Hook output never counts (ADR-0011 G7).
 - `first_call`: the name of the first `tool_use`, plus its `skill`, or the workflow name when it has one.

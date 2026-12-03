@@ -190,6 +190,13 @@ class StopHookTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.state = os.path.join(self.tmp.name, "state")
+        self.transcript = os.path.join(self.tmp.name, "transcript.jsonl")
+        open(self.transcript, "w").close()
+
+    def say(self, body, sidechain=False):
+        with open(self.transcript, "a") as f:
+            f.write(json.dumps({"type": "assistant", "isSidechain": sidechain,
+                                "message": {"content": [{"type": "text", "text": body}]}}) + "\n")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -199,7 +206,8 @@ class StopHookTest(unittest.TestCase):
         env.pop("TRIGGER_EVAL_STATE", None)
         if env_state:
             env["TRIGGER_EVAL_STATE"] = self.state
-        payload = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input}
+        payload = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input,
+                   "transcript_path": self.transcript}
         r = subprocess.run([sys.executable, STOP_HOOK], input=json.dumps(payload), capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout) if r.stdout.strip() else None
@@ -211,13 +219,41 @@ class StopHookTest(unittest.TestCase):
     def test_first_call_that_is_not_the_recommender_is_denied_and_stops(self):
         self.assertStopped(self.call("Read", file_path="README.md"))
 
-    def test_recommender_first_passes_then_the_next_call_stops(self):
-        self.assertIsNone(self.call("Skill", skill=RECOMMENDER))
-        self.assertStopped(self.call("Workflow", name="multi-agent-patterns:lanes"))
+    def assertDeniedNotStopped(self, out):
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("read-only", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertNotIn("continue", out)
 
-    def test_recommender_second_time_is_stopped_too(self):
+    def test_after_the_recommender_read_tools_run(self):
         self.assertIsNone(self.call("Skill", skill=RECOMMENDER))
-        self.assertStopped(self.call("Skill", skill=RECOMMENDER))
+        for tool in ("Read", "Glob", "Grep"):
+            self.assertIsNone(self.call(tool))
+
+    def test_after_the_recommender_other_tools_are_denied_without_stopping(self):
+        self.assertIsNone(self.call("Skill", skill=RECOMMENDER))
+        self.assertDeniedNotStopped(self.call("Bash", command="git ls-files"))
+        for tool in ("Edit", "Write", "Workflow", "Skill", "Agent"):
+            self.assertDeniedNotStopped(self.call(tool))
+        self.assertIsNone(self.call("Read"))  # the run went on
+
+    def test_the_ninth_call_after_the_recommender_stops(self):
+        self.assertIsNone(self.call("Skill", skill=RECOMMENDER))
+        for i in range(8):
+            out = self.call("Read" if i % 2 else "Bash")
+            self.assertTrue(out is None or "continue" not in out, i)
+        self.assertStopped(self.call("Read"))
+
+    def test_a_pattern_line_in_the_model_text_stops_the_next_call(self):
+        self.assertIsNone(self.call("Skill", skill=RECOMMENDER))
+        self.assertIsNone(self.call("Read"))
+        self.say("Three services, disjoint.\n`PATTERN: lanes | why: disjoint | cost: ~4x`")
+        self.assertStopped(self.call("Read"))
+
+    def test_the_skill_template_and_subagent_text_do_not_stop(self):
+        self.assertIsNone(self.call("Skill", skill=RECOMMENDER))
+        self.say("`PATTERN: <single-agent|lanes|verify> | why: <one sentence> | cost: <multiplier>`")
+        self.say("PATTERN: lanes | why: x | cost: 4x", sidechain=True)
+        self.assertIsNone(self.call("Read"))
 
     def test_without_a_state_path_everything_is_stopped(self):
         self.assertStopped(self.call("Skill", env_state=False, skill=RECOMMENDER))
