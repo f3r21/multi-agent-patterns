@@ -8,10 +8,13 @@
 #   - a branch budget in .eval-budget (gitignored; first line = USD left; Fernando writes it),
 #     with room for the cap plus one cap of overshoot, because --max-cost-usd is checked only
 #     before each run starts and runs already started finish past it.
+#   - a committed plugin/: no uncommitted or untracked files under plugin/, because this script runs
+#     outside Claude Code's sandbox (sandbox.excludedCommands) and the eval executes scaffolds and hooks
+#     as the user. Whatever runs unsandboxed is in a commit first.
 # After the run: subtracts costUsd from the new aggregate-result.json (the whole cap if it cannot
 # find it), and logs the run to .eval-budget.log.
 #
-# USD figures are the harness's list-price estimate, not plan usage. This is a guardrail on the
+# USD figures are the harness's list-price estimate; with the Keychain key they draw on the Console org's credits. This is a guardrail on the
 # normal path, not a sandbox.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -47,12 +50,23 @@ num "$left" || die "$LEDGER first line is not a number"
 python3 -I -c 'import sys; sys.exit(not float(sys.argv[2]) >= 2 * float(sys.argv[1]))' "$cap" "$left" \
   || die "budget left (USD $left) must cover the cap twice (USD $cap + overshoot margin)"
 
+dirty=$(git status --porcelain --untracked-files=all -- plugin/)
+[[ -z $dirty ]] || die "plugin/ has uncommitted changes; evals run only on committed code:
+$dirty"
+
 [[ " $* " == *" --no-publish "* ]] || set -- "$@" --no-publish
 
-marker=$(mktemp)
+# Evals bill the Console org's API credits, not the Max plan: the key is read from the macOS Keychain
+# only for this call and never printed.
+key=$(security find-generic-password -s mapat-evals -w 2>/dev/null) \
+  || die "no API key in the Keychain (service mapat-evals). Fernando adds it: security add-generic-password -a \"\$USER\" -s mapat-evals -w"
+
+marker=.eval-budget.marker
+: > "$marker"
 set +e
-claude plugin eval "$@"
+ANTHROPIC_API_KEY=$key claude plugin eval "$@"
 status=$?
+unset key
 set -e
 
 agg=$(find "$RESULTS" -name aggregate-result.json -newer "$marker" 2>/dev/null | sort | tail -1)

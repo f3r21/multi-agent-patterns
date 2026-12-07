@@ -24,5 +24,10 @@
       "Edit(scripts/eval.sh)",
       "Edit(.eval-budget*)"
     ]
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "scripts/eval.sh"
+    ]
   }
 }
