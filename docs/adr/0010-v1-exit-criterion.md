@@ -67,7 +67,7 @@ Milestone `docs/milestones/v1-gaps.md`. **Conditions 1 and 2 are now met for eve
 
 | # | Pattern | 1. Mechanics | 2. Guarantees |
 |---|---|---|---|
-| 1 | Builder + Verifier | `verify-mechanics` passed all 7 graders (1 run, USD 0.25, 23 s, frozen at `3a9c78c`). The verifier returned PASS with one nit; the hook recorded an uncoerced PASS bound to the launch and to the scaffold's diff (`diff_sha` `078f3911…54e2`). An earlier run on `0b5f47d` does not count: its graders accepted PASS or FAIL for any hash | V1–V15 in ADR-0001 *Guarantees*, including the `max_rounds` escalation added in this milestone |
+| 1 | Builder + Verifier | `verify-mechanics` passed all 7 graders in 3/3 runs (`--runs 3`, result `2026-12-07T15-24-51-097Z`, USD 0.37, 62 s, Claude Code 2.1.337, case frozen at `3a9c78c`). In each run the verifier returned PASS (two runs with one nit each); the hook recorded an uncoerced PASS in round 1, bound to its launch and to the scaffold's diff (`diff_sha` `078f3911…54e2`), checked by hand in each kept trace. This replaces the earlier single run (USD 0.25, 23 s), which does not count alone. A still earlier run on `0b5f47d` does not count either: its graders accepted PASS or FAIL for any hash | V1–V15 in ADR-0001 *Guarantees*, including the `max_rounds` escalation added in this milestone |
 | 2 | Parallel Lanes | Unchanged: `lanes-mechanics` | L1–L20 in ADR-0002 *Guarantees* |
 | 3 | Best of N | Unchanged: `best-of-n-mechanics` | B1–B21 in ADR-0003 *Guarantees*, with each `best-of-n-mechanics` grader mapped to the guarantees it exercises |
 | 4 | Council | Unchanged | Unchanged: G1–G7 |
@@ -75,7 +75,7 @@ Milestone `docs/milestones/v1-gaps.md`. **Conditions 1 and 2 are now met for eve
 | 6 | Verbatim + Decisions | No eval case, by documented reason (ADR-0006, *Mechanics*): no `claude -p` eval reaches `gate_handoff`, so the hook tests cover it; revisit when `-p` can spawn teammates | H1–H9 in ADR-0006 *Guarantees* |
 | 7 | Super Team Loop | `super-team-mechanics` re-run on this branch, because `on_run_entry` and `on_verdict` changed (the escalation flag also applies to super-team runs, ADR-0007): all 10 graders passed (1 run, USD 1.21, 129 s). The verifier passed in round 1 and the review approved; the trace has no escalation refusal and no `.team/escalations/` path | Unchanged, plus the escalation row added to ADR-0007 |
 
-Both eval runs above report Claude Code 2.1.336 in their `aggregate-result.json`.
+The Pattern 7 run above reports Claude Code 2.1.336 in its `aggregate-result.json`; the Pattern 1 runs report 2.1.337.
 
 ## Enforcement
 Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
