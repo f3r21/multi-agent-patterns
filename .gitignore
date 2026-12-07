@@ -9,3 +9,6 @@ plugin/evals/results/
 
 # M1 spike raw hook payloads (only an anonymized summary is committed)
 prototypes/m1-spike/logs/*.jsonl
+
+# eval budget ledger (scripts/eval.sh)
+.eval-budget*

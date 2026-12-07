@@ -12,14 +12,17 @@
       "Edit(plugin/**)",
       "Write(plugin/**)",
       "Edit(docs/**)",
-      "Write(docs/**)"
+      "Write(docs/**)",
+      "Bash(scripts/eval.sh *)"
     ],
     "deny": [
       "Bash(gh *)",
       "Bash(claude plugin eval*)",
       "Bash(git push*)",
       "Edit(.claude/settings*)",
-      "Edit(.team/**)"
+      "Edit(.team/**)",
+      "Edit(scripts/eval.sh)",
+      "Edit(.eval-budget*)"
     ]
   }
 }
