@@ -8,7 +8,7 @@ description: >
   back as a task-notification bound to the launch, and the hook persists the verdict bound to the diff
   hash and to that launch (read back with the lead's `run_ctl status`).
 tags: [pattern-1, mechanics]
-runs: 1
+runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:

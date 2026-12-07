@@ -7,7 +7,7 @@ description: >
   the lanes workflow launches with two disjoint lanes, that its background result comes back, that the
   plugin hook applied both lanes (the tests, which need both files, pass), and that no worktree is left.
 tags: [pattern-2, mechanics]
-runs: 1
+runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:

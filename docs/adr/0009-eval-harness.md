@@ -53,6 +53,11 @@ Three layers, each covering what the others cannot:
   1. **Calibrate.** Run the case with `--runs 1` and read only the W/OUT arm. If the baseline already gets every grader, make the case harder, then repeat. The WITH arm's results are never looked at while tuning: a case tuned until the plugin wins measures the tuning, not the plugin.
   2. **Freeze.** Commit the case (prompt, scaffold, graders) before any run that measures Δ.
   3. **Measure.** Run `runs: 3` (or more) on the frozen commit and report Δ against it. Changing the case afterwards restarts at step 1, and the earlier Δ no longer applies.
+  - *Changing only `runs` does not restart the freeze*, because it leaves the prompt, graders and scaffold as they were. On 2026-12-07 the four mechanics cases went from `runs: 1` to `runs: 3` (a condition of ADR-0010 closes only on three runs). SHA-256 of each `case.yaml` after that change (`shasum -a 256`):
+    - `verify-mechanics`: `e45ed6be622ee17cea909ef260c94ff6d9587263c8aa27c23c4d49f4ae10421a`
+    - `super-team-mechanics`: `5082ed06929ea3539ba25c81045d6b2e299b21f173b01c673bfaaeb45e64836e`
+    - `lanes-mechanics`: `0a49451ea7773a3756ad0a5df86f68fe364da0b6ec1a362023af1389b68e4f11`
+    - `review-mechanics`: `13b0aabd6cac67234665a0e31918b70681c4834a27cd4b0be005a504de2fc950`
 - **Ceiling exit.** Hardening a case is bounded. If a quality case still sits at the capability ceiling on the baseline after one round of hardening, that is recorded as a **result**, not as a reason to keep hardening: "at this diff size, one agent reviews as well as the pattern". The pattern is then measured on other axes, from the same runs:
   - **False positives:** blocker/major findings that match no planted defect and no real defect, plus decoys reported as real.
   - **Run-to-run consistency:** the spread of the score, and which planted defects each run finds.

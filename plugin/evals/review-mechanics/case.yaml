@@ -8,7 +8,7 @@ description: >
   as a task-notification before the session ends, that the plugin hook opens a run in .team/,
   and that the reply carries the workflow's verdict.
 tags: [pattern-5, mechanics]
-runs: 1
+runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:
