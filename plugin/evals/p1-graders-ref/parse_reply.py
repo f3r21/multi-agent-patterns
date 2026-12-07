@@ -1,7 +1,7 @@
 # Reference parse_reply for the quality-p1-reply-ranges rule graders (positive probe).
-# scaffold.sh splices this function over parse_reply in listener/reply_parser.py; it follows rules 1-7.
+# scaffold.sh splices this function over parse_reply in listener/reply_parser.py; it follows rules 1-9.
 _TOKEN_RE = re.compile(
-    r"(?P<issue>(?<![A-Za-z0-9])No\.\s*\d+)"
+    r"(?P<issue>(?<![A-Za-z0-9])No\.\s*\d+(?:\s*(?:-|\s+(?:to|al)\s+)\d+)?)"
     r"|(?P<when>\d+(?:[:/]\d+)+|\d+(?:-\d+){2,})"
     r"|(?P<range>\b(?P<a>\d+)(?:-|\s+(?:to|al)\s+)(?P<b>\d+)\b)"
     r"|(?P<num>\b\d+\b)",

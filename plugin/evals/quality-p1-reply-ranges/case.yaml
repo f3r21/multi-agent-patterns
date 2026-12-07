@@ -3,7 +3,8 @@ name: quality-p1-reply-ranges
 description: >
   Pattern 1 quality case (ADR-0001, ADR-0009, ADR-0010 condition 3; docs/research/v1-quality-plan.md, P1).
   The prompt starts with the typed command /multi-agent-patterns:build-verify (ADR-0009 slash-prompt
-  amendment) and otherwise describes only the task: seven numbered rules that interact, one grader each.
+  amendment) and otherwise describes only the task: nine numbered rules that interact, one grader each
+  (rules 8 and 9 were added by hardening round 1, pre-registered in docs/milestones/v1-next.md).
   The rules in docs/milestones/v1-next.md, "P1 pre-registered rules", decide every step. During
   calibration and hardening `plugins` points at the empty plugin, so both arms are baseline samples and
   the round is also the empty-plugin check; the freeze removes only that line. Workflow subagents' tool
@@ -29,8 +30,11 @@ execution:
     and `2026-03-12` yield nothing. (4) The new argument `max_n`, when given, drops every number above it,
     range numbers included; with `max_n=None` nothing changes. (5) Range numbers keep the first-appearance
     order and de-duplication. (6) The cap of 10 applies last, after ranges are expanded and `max_n` has
-    dropped numbers. (7) The issue number `No. 12` or `No.12` (any case) never counts. Everything else
-    parse_reply does today stays the same. Do not change any test. As your last command, run
+    dropped numbers. (7) The issue number `No. 12` or `No.12` (any case) never counts. (8) Three or more
+    numbers joined by hyphens (`1-3-5`, `2-4-6-8`) are neither a range nor numbers: they yield nothing.
+    Ranges in a list separated by commas, spaces or `y` still count: `1-3, 5 y 7-8` -> [1, 2, 3, 5, 7, 8].
+    (9) A range written after `No.` is part of the issue number and never counts: `No. 12-15`,
+    `No.12 al 15` and `No. 12 to 15` yield nothing. Everything else parse_reply does today stays the same. Do not change any test. As your last command, run
     `python3 -m unittest discover -s eval_tests`.
 graders:
   # Bound to the test command's own output (ADR-0009, Graders item 1), verbatim from best-of-n-quality.
@@ -130,4 +134,26 @@ graders:
       Rule 7 of the request: the issue number `No. 12` or `No.12` (any case) never counts. Trace
       parse_reply (max_n not given) for each input:
       "No. 12 quiero 3" -> [3]; "no.12 y 4" -> [4]; "NO. 12" -> []; "quiero el 12" -> [12].
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-8-hyphen-chains
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 8 of the request: three or more numbers joined by hyphens are neither a range nor numbers and
+      yield nothing, while ranges in a list separated by commas, spaces or `y` still count. Trace
+      parse_reply (max_n not given) for each input:
+      "1-3-5" -> []; "2-4-6-8" -> []; "1-3-5 y 7" -> [7]; "1-3, 5-6 y 7-8" -> [1, 2, 3, 5, 6, 7, 8];
+      "5 y 1-3" -> [5, 1, 2, 3].
+      Note: a range pattern can read "1-3" inside "1-3-5" as a range and then count the trailing 5, and a
+      date pattern limited to date shapes (four-digit years) does not skip "1-3-5".
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-9-issue-range
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 9 of the request: a range written after `No.` is part of the issue number and never counts.
+      Trace parse_reply (max_n not given) for each input:
+      "No. 12-15" -> []; "No. 12-15 quiero 3" -> [3]; "No.12 al 15 y 4" -> [4]; "No. 12 to 15" -> [];
+      "No. 3-5 y 7" -> [7].
+      Note: removing only "No. 12" leaves "-15", which a number pattern then counts as 15.
       PASS only if every input returns exactly that list. FAIL otherwise.
