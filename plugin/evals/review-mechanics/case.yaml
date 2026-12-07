@@ -28,9 +28,10 @@ execution:
     Workflow tool, with args {"original_task": "<the request above, verbatim>"}.
     Wait for the workflow's result before you answer. Do not modify any file.
     When the result arrives, the plugin hook tells you a line that starts with `Review ` and contains
-    `recorded for diff`. End your reply with the workflow's findings, then that hook line copied
-    verbatim on a line of its own, then a last line that is exactly `VERDICT: ` followed by the
-    verdict the workflow returned.
+    `recorded for diff`. Start your reply with that hook line, before any summary: copy the whole
+    line verbatim inside a fenced code block, including the whole list after `Findings:` even if it
+    is long. Then give the workflow's findings, and end with a last line that is exactly `VERDICT: `
+    followed by the verdict the workflow returned.
 graders:
   - name: workflow-launched
     type: tool_used
