@@ -62,6 +62,19 @@ The M4 trigger (ADR-0011: recommender skill, session rule and confirmation gate)
 
 Across all patterns, with the rule: indirect 15/15 on each model, near-miss false recommendations 0/15 on each model. Without the rule: 0/15 on each model.
 
+### Status on 2026-12-07: conditions 1 and 2 (v1-gaps)
+Milestone `docs/milestones/v1-gaps.md`. **Conditions 1 and 2 are now met for every pattern.** Columns 3 and 4 are unchanged from the tables above; the quality plan for Patterns 1, 2 and 7 is `docs/research/v1-quality-plan.md` (not yet run).
+
+| # | Pattern | 1. Mechanics | 2. Guarantees |
+|---|---|---|---|
+| 1 | Builder + Verifier | `verify-mechanics` passed all 7 graders (1 run, USD 0.25, 23 s, frozen at `3a9c78c`). The verifier returned PASS with one nit; the hook recorded an uncoerced PASS bound to the launch and to the scaffold's diff (`diff_sha` `078f3911…54e2`). An earlier run on `0b5f47d` does not count: its graders accepted PASS or FAIL for any hash | V1–V15 in ADR-0001 *Guarantees*, including the `max_rounds` escalation added in this milestone |
+| 2 | Parallel Lanes | Unchanged: `lanes-mechanics` | L1–L20 in ADR-0002 *Guarantees* |
+| 3 | Best of N | Unchanged: `best-of-n-mechanics` | B1–B21 in ADR-0003 *Guarantees*, with each `best-of-n-mechanics` grader mapped to the guarantees it exercises |
+| 4 | Council | Unchanged | Unchanged: G1–G7 |
+| 5 | Specialist Reviewers | Unchanged: `review-mechanics` | R1–R21 in ADR-0005 *Guarantees*. A confirmed blocker or major downgraded to a nit can produce APPROVE: listed under *Not guaranteed*, with an issue to measure how often it happens |
+| 6 | Verbatim + Decisions | No eval case, by documented reason (ADR-0006, *Mechanics*): no `claude -p` eval reaches `gate_handoff`, so the hook tests cover it; revisit when `-p` can spawn teammates | H1–H9 in ADR-0006 *Guarantees* |
+| 7 | Super Team Loop | `super-team-mechanics` to be re-run on this branch, because `on_run_entry` and `on_verdict` changed (the escalation flag also applies to super-team runs, ADR-0007) | Unchanged, plus the escalation row added to ADR-0007 |
+
 ## Enforcement
 Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
 
@@ -73,6 +86,6 @@ ADR-0009, *Evidence*: the two Pattern 5 calibrations (W/OUT at 1.0), the guided 
 
 ## Consequences
 - A pattern can pass v1 without beating the baseline on quality. Its README entry then says so, with its cost, instead of claiming a gain.
-- Conditions 1 and 2 add work to every ADR: listing the guarantees with positive and negative tests. ADRs 0001, 0002, 0005 and 0006 still need that list before release.
-- Patterns 1 and 6 need a `mechanics` eval case, or a documented reason why hook tests cover them fully, before release.
+- Conditions 1 and 2 add work to every ADR: listing the guarantees with positive and negative tests. Done for every pattern ADR on 2026-12-07 (v1-gaps).
+- Patterns 1 and 6 needed a `mechanics` eval case, or a documented reason why hook tests cover them fully, before release. Done on 2026-12-07: `verify-mechanics` for Pattern 1, a documented reason in ADR-0006 for Pattern 6.
 - Quality measurements for discovery-dependent patterns move to M4 (ADR-0011). Until then, those patterns ship on their guarantees and cost.
