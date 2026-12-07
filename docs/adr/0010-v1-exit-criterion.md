@@ -81,6 +81,17 @@ Milestone `docs/milestones/v1-gaps.md`. **Conditions 1 and 2 are now met for eve
 
 All the eval runs above report Claude Code 2.1.337 in their `aggregate-result.json`. The Pattern 2 and 7 runs ran at `225ea36` with `--runs 3` on the command line, before the cases' `runs` line changed to 3 in `c26bae9`; prompts, graders and scaffolds are the same.
 
+### Status on 2026-12-07: condition 3 for Pattern 1
+Case `quality-p1-reply-ranges` (frozen at `e7d026a`, hashes in ADR-0009), measured with `--runs 3 --ablation with-without`, lead Sonnet, judge Opus (result `2026-12-07T22-34-07-757Z`, USD 5.47). Rules: `docs/milestones/v1-next.md`, *P1 pre-registered rules*, applied as written.
+
+| # | Pattern | 3. Quality |
+|---|---|---|
+| 1 | Builder + Verifier | **(b) Ceiling exit, "no measured gain".** The baseline stayed at 1.0 after one hardening round (rules 8 and 9). Measurement: WITH 1.00 ± 0, W/OUT 1.00 ± 0 on 11 scoring graders, so Δ = 0 with sd_W/OUT = 0, below the threshold max(sd_W/OUT, 1/11) ≈ 0.091. Pattern followed in 3/3 runs (`verify-launched`, `verify-result-arrived`, `run-opened` passed in each). Secondary axes: 0 rule violations per run in both arms, spread 0; agent cost per satisfied rule USD 0.062 WITH vs 0.008 W/OUT (**7.4×**; USD 0.112 vs 0.054 including the judge) |
+
+- **Versions.** Calibration round 0 and its probes ran on Claude Code 2.1.337; the round-1 probes, the round-1 calibration that froze the case, and all 6 measuring runs ran on 2.1.339 (`aggregate-result.json` and each trace's `init`).
+- **Caveat: the verifier's verdicts are self-reported.** The verify notification reaches the eval trace without its result, so the PASS/FAIL sequence per run (FAIL → PASS; FAIL → FAIL → PASS; FAIL → FAIL → PASS) comes from the lead's final summary, as for Pattern 7's verdicts (`docs/milestones/v1-next.md`). The graders confirm only that the verifier was launched and that its result arrived.
+- **Not pre-registered, no claim:** in every WITH run the verifier's FAIL verdicts named edge cases that no grader covers, some of which the prompt does not define (`docs/milestones/v1-next.md`, *P1 result*). They do not change the score, and this ADR claims nothing from them.
+
 ## Enforcement
 Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
 

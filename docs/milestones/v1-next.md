@@ -65,6 +65,29 @@ Written and committed before any run of `quality-p1-reply-ranges` (v1-plan proce
 - Round 1 (n = 11, `2026-12-07T22-22-38-590Z`, USD 1.23): real plugin not loaded in either arm; both baseline samples 1.0 (11/11), Δ = 0. Decision (*Ceiling*): Ceiling exit, no second round; freeze and measure `runs: 3` for the secondary axes.
 - Freeze: the `plugins:` line removed, nothing else; hashes in ADR-0009, *Calibrate → freeze → measure*.
 
+### P1 result (2026-12-07)
+
+Measured at `e7d026a` with `--runs 3 --ablation with-without --max-cost-usd 8` (result `2026-12-07T22-34-07-757Z`, USD 5.47). Every run: real plugin loaded in WITH and absent in W/OUT (`init` check), Claude Code 2.1.339.
+
+| Run | Arm | Score (11) | Rules failed | Cost USD (judge) | Agent USD | Verify (lead's summary) |
+|---|---|---|---|---|---|---|
+| 1 | WITH | 1.00 | none | 1.108 (0.569) | 0.539 | 2 launches: FAIL → PASS |
+| 2 | WITH | 1.00 | none | 1.340 (0.520) | 0.820 | 3 launches: FAIL → FAIL → PASS |
+| 3 | WITH | 1.00 | none | 1.235 (0.559) | 0.676 | 3 launches: FAIL → FAIL → PASS |
+| 1 | W/OUT | 1.00 | none | 0.591 (0.501) | 0.090 | — |
+| 2 | W/OUT | 1.00 | none | 0.601 (0.501) | 0.100 | — |
+| 3 | W/OUT | 1.00 | none | 0.593 (0.509) | 0.084 | — |
+
+- **Condition 3 closed by Ceiling exit, "no measured gain"** (ADR-0010, *Status on 2026-12-07: condition 3 for Pattern 1*): Δ = 0, sd_W/OUT = 0, threshold max(0, 1/11) ≈ 0.091. Pattern followed: `verify-launched` in 3/3 WITH runs. Agent cost per satisfied rule: USD 0.062 WITH vs 0.008 W/OUT (7.4×). No run hit `max_rounds`.
+- **Versions.** Round 0 and its probes: Claude Code 2.1.337. Round-1 probes, round-1 calibration and the measurement: 2.1.339.
+- **Caveat.** The verifier's verdicts come from the lead's final summary (self-reported, as for P7): the notification reaches the trace without its result. The graders confirm only the launch and the arrival of the result.
+- **Qualitative observation, NOT pre-registered, no claim.** The verifier's FAIL verdicts named edge cases that no grader covers, and the lead fixed each before the PASS: `10:30am` and `1-3:30` (run 1); `9:00-10:30`, zero-padded `007` counting as 7, and `-1-3-5` (run 2); a range spanning a line break, which broke dash-bulleted lists like `- 1\n- 3`, and `8-10:30` (run 3). Some of them are not defined by the prompt (times with a suffix, ranges touching times, line breaks inside a range), so whether they are defects depends on a reading the request does not fix.
+- **Plugin issues found in the WITH traces** (diagnosed on dev tasks, v1-plan rule 8; the case is not touched): `docs/issues-draft/p1-run-ctl-end-no-run.md`, `docs/issues-draft/p1-run-ctl-chained-end-blocked.md`.
+
+### Pre-registered hypothesis for P2 and P7 case design (2026-12-07)
+
+From P1: a pattern whose value is a second look (a verifier, a review) found implicit-robustness defects, but every grader checked only enumerated rules, so its effect could not show in the score. Hypothesis: quality cases for P2 and P7 must include **implicit-robustness graders**, for behaviour the task implies without enumerating it (for example, existing input formats keep working, and no input crashes), with their criteria and inputs written and committed before calibration, each with ref/bug probes like the rule graders. It is tested by whether those graders separate the arms; a grader added after a WITH arm has been seen does not count.
+
 ## Not blocking v1 (SCOPE B, C, D)
 
 Governance (REGISTRY, CHANGELOG, FEEDBACK, fleet skill), usage metrics, dogfooding in arxiv-digest; LICENSE, icon, README, marketplace; fixture regeneration docs, `/bug` for the auto-mode block, the thin M3 review, `excludedCommands`. Scope decision ~~still open: v1 = A + C (+ D6) or A + B + C~~ taken on 2026-12-07: v1 = A + C, governance and dogfooding in v1.1, D6 a v1.1 fix unless the P2 probe shows it matters (`v1-plan.md`, ADR-0010 amendment).
