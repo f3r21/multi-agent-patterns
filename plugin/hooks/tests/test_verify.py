@@ -30,6 +30,25 @@ class VerifyFlowTest(HookTestCase):
         self.assertEqual(pending["diff_sha"], diff_hash(self.root))
         self.assertEqual((pending["task_id"], pending["wf_run_id"]), ("wfixture01", "wf_fixture-0001"))
 
+    def test_launch_ids_go_only_to_the_matching_pending_verify(self):
+        self.start_run()
+        self.assertExit(self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify")), 0)
+        other = self.payload("posttooluse_workflow_launched", tool_use_id="toolu_other_01")
+        self.assertExit(self.run_hook("on_workflow_launched.py", other), 0)
+        pending = self.run_state()["pending_verify"]
+        self.assertEqual(pending["tool_use_id"], "toolu_fixture_06")
+        self.assertNotIn("task_id", pending)
+        self.assertExit(self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_launched")), 0)
+        self.assertTrue(self.run_state()["pending_verify"]["transcript_dir"])
+
+    def test_escaped_notification_result_is_unescaped(self):
+        self.start_run()
+        self.launch()
+        escaped = ('{"verdict":"FAIL","findings":[{"file":"textkit/slug.py","line":2,"severity":"major",'
+                   '"issue":"returns &lt;b&gt; as is"}]}')
+        self.notify(**{'{"verdict":"PASS","findings":[]}': escaped})
+        self.assertEqual(self.run_state()["verdict"]["findings"][0]["issue"], "returns <b> as is")
+
     def test_pass_persisted_by_hook(self):
         self.start_run()
         self.launch()
@@ -191,6 +210,19 @@ class TaskCompletedTest(HookTestCase):
         r = self.complete()
         self.assertExit(r, 2)
         self.assertIn("journal", r.stderr)
+
+    def test_journal_result_from_another_session_blocked(self):
+        self.start_run()
+        self.set_verdict("PASS", diff_hash(self.root))
+        self.write_journal("wf_pass")
+        path = os.path.join(self.projects_dir(), S1, "subagents", "workflows", "wf_pass", "journal.jsonl")
+        with open(path) as f:
+            text = f.read().replace(S1, S2)
+        with open(path, "w") as f:
+            f.write(text)
+        r = self.complete()
+        self.assertExit(r, 2)
+        self.assertIn("does not match", r.stderr)
 
     def test_forged_pass_over_latest_fail_blocked(self):
         self.start_run()
