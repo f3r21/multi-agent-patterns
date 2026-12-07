@@ -73,7 +73,9 @@ Milestone `docs/milestones/v1-gaps.md`. **Conditions 1 and 2 are now met for eve
 | 4 | Council | Unchanged | Unchanged: G1–G7 |
 | 5 | Specialist Reviewers | Unchanged: `review-mechanics` | R1–R21 in ADR-0005 *Guarantees*. A confirmed blocker or major downgraded to a nit can produce APPROVE: listed under *Not guaranteed*, with an issue to measure how often it happens |
 | 6 | Verbatim + Decisions | No eval case, by documented reason (ADR-0006, *Mechanics*): no `claude -p` eval reaches `gate_handoff`, so the hook tests cover it; revisit when `-p` can spawn teammates | H1–H9 in ADR-0006 *Guarantees* |
-| 7 | Super Team Loop | `super-team-mechanics` to be re-run on this branch, because `on_run_entry` and `on_verdict` changed (the escalation flag also applies to super-team runs, ADR-0007) | Unchanged, plus the escalation row added to ADR-0007 |
+| 7 | Super Team Loop | `super-team-mechanics` re-run on this branch, because `on_run_entry` and `on_verdict` changed (the escalation flag also applies to super-team runs, ADR-0007): all 10 graders passed (1 run, USD 1.21, 129 s). The verifier passed in round 1 and the review approved; the trace has no escalation refusal and no `.team/escalations/` path | Unchanged, plus the escalation row added to ADR-0007 |
+
+Both eval runs above report Claude Code 2.1.336 in their `aggregate-result.json`.
 
 ## Enforcement
 Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
