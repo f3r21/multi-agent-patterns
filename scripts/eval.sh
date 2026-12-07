@@ -21,7 +21,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-CAP_MAX=8
+CAP_MAX=5
 LEDGER=.eval-budget
 RESULTS=plugin/evals/results
 
