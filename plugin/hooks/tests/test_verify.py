@@ -2,7 +2,7 @@
 import json
 import os
 
-from helpers import S1, HookTestCase, rs
+from helpers import S1, S2, HookTestCase, rs
 from lib.diff_hash import diff_hash
 
 
@@ -234,3 +234,103 @@ class TaskCompletedTest(HookTestCase):
         before = diff_hash(self.root)
         self.start_run()
         self.assertEqual(diff_hash(self.root), before)
+
+
+class EscalationTest(HookTestCase):
+    """ADR-0001: a FAIL at max_rounds in a pattern run blocks new verifications in the session until the
+    user's next prompt. Ending the run does not clear it (run_ctl end is the lead's own exit)."""
+    def setUp(self):
+        super().setUp()
+        self.confirm()
+
+    launch = VerifyFlowTest.launch
+    notify = VerifyFlowTest.notify
+    FAIL = '{"verdict":"FAIL","findings":[{"file":"textkit/slug.py","line":2,"severity":"major","issue":"no-op"}]}'
+
+    def fail_rounds(self, n):
+        for _ in range(n):
+            self.launch()
+            r = self.notify(**{'{"verdict":"PASS","findings":[]}': self.FAIL})
+        return r
+
+    def user_prompt(self, sid=S1):
+        p = self.payload("userpromptsubmit_task_notification", prompt="ok, try a different approach", session_id=sid)
+        return self.run_hook("on_verdict.py", p)
+
+    def verify_launch(self, sid=S1):
+        return self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify", session_id=sid))
+
+    def build_verify_launch(self, sid=S1):
+        return self.run_hook("on_run_entry.py", self.payload("pretooluse_skill_build_verify", session_id=sid))
+
+    def test_fail_at_max_rounds_blocks_verify_and_build_verify_after_the_run_ends(self):
+        self.start_run()
+        r = self.fail_rounds(rs.config()["max_rounds"])
+        self.assertIn("blocked in this session", self.context(r))
+        self.assertIsNotNone(rs.escalation(self.root, S1))
+        rs.end(self.root, S1)  # the lead's run_ctl end does not clear it
+        for launch in (self.verify_launch, self.build_verify_launch):
+            with self.subTest(launch=launch.__name__):
+                res = launch()
+                self.assertExit(res, 2)
+                self.assertIn("ask the user", res.stderr)
+                self.assertIn("round {}".format(rs.config()["max_rounds"]), res.stderr)
+                self.assertIn("no-op", res.stderr)
+
+    def test_below_the_cap_or_a_pass_sets_no_flag(self):
+        self.start_run()
+        self.fail_rounds(rs.config()["max_rounds"] - 1)
+        self.assertIsNone(rs.escalation(self.root, S1))
+        self.launch()
+        self.notify()
+        self.assertEqual(self.run_state()["verdict"]["verdict"], "PASS")
+        self.assertIsNone(rs.escalation(self.root, S1))
+        self.assertExit(self.verify_launch(), 0)
+
+    def test_an_ephemeral_verify_run_sets_no_flag(self):
+        for _ in range(rs.config()["max_rounds"]):
+            self.confirm()
+            self.launch()
+            self.notify(**{'{"verdict":"PASS","findings":[]}': self.FAIL})
+        self.assertIsNone(rs.escalation(self.root, S1))
+
+    def test_a_task_notification_does_not_clear_the_flag(self):
+        self.start_run()
+        self.fail_rounds(rs.config()["max_rounds"])
+        self.notify(toolu_fixture_06="toolu_other_01")
+        self.assertIsNotNone(rs.escalation(self.root, S1))
+        self.assertExit(self.verify_launch(), 2)
+
+    def test_the_users_next_prompt_clears_the_flag(self):
+        self.start_run()
+        self.fail_rounds(rs.config()["max_rounds"])
+        rs.end(self.root, S1)
+        self.assertExit(self.user_prompt(), 0)
+        self.assertIsNone(rs.escalation(self.root, S1))
+        self.confirm()
+        self.assertExit(self.build_verify_launch(), 0)
+
+    def test_another_session_is_not_affected(self):
+        self.start_run()
+        self.fail_rounds(rs.config()["max_rounds"])
+        self.confirm(sid=S2)
+        self.assertExit(self.verify_launch(sid=S2), 0)
+        self.assertIsNone(rs.escalation(self.root, S2))
+        self.assertIsNotNone(rs.escalation(self.root, S1))
+
+    def test_a_super_team_run_escalates_too(self):
+        """ADR-0007 amendment (2026-12-07): super-team is a pattern run, so its verify loop escalates too."""
+        self.start_run(pattern="super-team")
+        for _ in range(rs.config()["max_rounds"]):
+            rs.update(self.root, S1, lambda r: r.update(pending_verify={
+                "tool_use_id": "toolu_fixture_06", "diff_sha": diff_hash(self.root)}))
+            self.notify(**{'{"verdict":"PASS","findings":[]}': self.FAIL})
+        self.assertEqual(rs.escalation(self.root, S1)["round"], rs.config()["max_rounds"])
+        res = self.verify_launch()
+        self.assertExit(res, 2)
+        self.assertIn("max_rounds", res.stderr)
+
+    def test_an_unreadable_flag_still_blocks(self):
+        self.write(rs.escalation_path("", S1).lstrip("/"), "{not json")
+        self.confirm()
+        self.assertExit(self.verify_launch(), 2)

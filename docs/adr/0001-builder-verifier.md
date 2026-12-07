@@ -25,6 +25,8 @@ Every verification round uses a **fresh** verifier that never saw the builder's 
 
 The loop has `max_rounds` (default 3). After that, it stops and escalates to the human with the last findings.
 
+> **Amendment (2026-12-07).** Until this date the stop was a message only: the hook told the lead to escalate, and nothing refused a 4th round. Since the lead may end its own run (`run_ctl end`) and start another, a counter in the run could also be reset. Now, a FAIL recorded at `iterations >= max_rounds` in a pattern run (any non-ephemeral run, Pattern 7 included) makes `on_verdict.py` write `.team/escalations/<session_id>.json` with the round and the findings. While it exists, `on_run_entry.py` refuses with exit 2 every `verify` launch and every `build-verify` run in that session, ended run or not, and tells the lead to stop and ask the user. The user's next prompt (a `UserPromptSubmit` that is not a `<task-notification>`) clears it. A standalone `/verify` opens a new ephemeral run each time and keeps no count, so it never escalates on its own. Tests: `test_verify.py::EscalationTest`.
+
 ## Enforcement
 - **Hash captured before verifying.** `PreToolUse` on the Workflow/Agent call that launches the verifier computes the diff hash (tracked diff vs `HEAD` + untracked files, as in `prototypes/teams-lab/hooks/diff_hash.py`). It stores `pending_verify: {tool_use_id, diff_sha}` in the run state (ADR-0008). `PostToolUse(Workflow)` adds `task_id`, `run_id` and `transcript_dir` to that entry.
 - **Verdict persisted by a hook, never by the verifier** (CLAUDE.md rule 2). A `UserPromptSubmit` hook parses `<task-notification>` and accepts the `<result>` only when all of these hold:

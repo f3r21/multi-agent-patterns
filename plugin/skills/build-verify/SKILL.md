@@ -38,6 +38,7 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
    - **PASS:** complete the `[IMPL]` tasks and go to step 5.
    - **FAIL:** fix the findings and go back to step 2. Each round uses a fresh verifier.
 4. Stop after `max_rounds` FAIL verdicts (3, set in the plugin's `hooks/config.json`). The hook will say
-   so. Report the last findings to the user and ask how to proceed, instead of looping further.
+   so, and it refuses any new verification in this session until the user answers. Report the last
+   findings to the user and ask how to proceed, instead of looping further.
 5. Shut down any teammates you spawned (one final message each), then end the run with the `run_ctl …
    end` command the hook gave you when the run started.
