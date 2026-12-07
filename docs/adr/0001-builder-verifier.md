@@ -68,7 +68,7 @@ End to end: `super-team-mechanics` launches `verify` in order (`workflow-order`)
 
 **Not guaranteed.**
 - **A fresh verifier context.** A workflow `agent()` is a new subagent; that is the harness, not plugin code, and no test checks it.
-- **A read-only verifier.** `disallowedTools` in `agents/verifier.md` is enforced by the harness. The verifier still has Bash, and the prompt asks it not to write. A change it makes is only detected afterwards, by V6.
+- **A read-only verifier.** `disallowedTools` in `agents/verifier.md` is enforced by the harness (`test_agents.py` checks only that the frontmatter asks for it). The verifier still has Bash, and the prompt asks it not to write. A change it makes is only detected afterwards, by V6.
 - **Explicit criteria and an adversarial stance.** Prompt only (`agents/verifier.md`).
 - **A cap for a standalone `/verify`.** Each launch opens a new ephemeral run with no count, so V15 applies only inside a pattern run.
 - **Prompts that do not come from the user.** Any `UserPromptSubmit` that is not a `<task-notification>` clears the escalation. No plugin hook or workflow generates one, but prompts injected by the harness (`/loop`, scheduled tasks, possibly teammate messages in agent teams) would. Not yet checked interactively.
