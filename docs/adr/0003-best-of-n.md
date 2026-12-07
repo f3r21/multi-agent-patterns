@@ -86,6 +86,64 @@ Everything below is hook or workflow code, never a prompt.
 - **Record.** `run.best_of_n` holds the mapping, scores, metrics, `cases_source`, `suspect_cases`, `winner_source`, `decided_by` and `status`, and it reaches the run history (ADR-0008 §1). The hook also writes `.team/runs/artifacts/<run_id>/best-of-n.<decided_by>.winner-<source>.json` with the same record. Its name lets an eval grader read the outcome: a `files` grader sees only the paths created, not their contents (code.claude.com/docs/en/plugin-evals).
 - All gates are no-ops outside an active run (ADR-0008).
 
+## Guarantees
+Each guarantee from *Enforcement* with the test that exercises it in the positive and in the negative (ADR-0010). Test files are in `plugin/hooks/tests/`. `test_best_of_n.py` runs the hooks on real git worktrees in a temporary repo, and its class is `BestOfNTest`. `test_best_of_n_workflow.py` runs both workflows under Node with a stubbed `agent()`.
+
+| # | Guarantee | Positive | Negative |
+|---|---|---|---|
+| B1 | A `best-of-n` launch needs `original_task`, `base_sha` = HEAD, a clean main tree, an integer seed, `test_command`, a `case_command` with `{case}` and 2 to 6 candidates | `test_best_of_n.py::test_launch_creates_live_worktrees_at_base_and_records_planted_shas`, `::test_default_models_are_opus_sonnet_sonnet` | `::test_launch_refusals` ("no task", "bad base", "seed", "case command", "model", "too few", "too many"), `::test_launch_refusals_dirty_tree_foreign_ref_and_hidden_test_rules` (dirty tree); `test_best_of_n_workflow.py::GenerateWorkflowTest::test_refusals` |
+| B2 | Every `extra_candidates` ref is a commit that descends from `base_sha`, differs from it, and appears once | `::test_launch_creates_live_worktrees_at_base_and_records_planted_shas` (planted shas recorded) | `::test_launch_refusals` ("not a ref", "ref is base", "same commit twice"), `::test_launch_refusals_dirty_tree_foreign_ref_and_hidden_test_rules` ("ref not descending from base") |
+| B3 | `hidden_tests` are 1 to 16 untracked, gitignored, regular, size-capped files inside the repo, not in base, not under `.git/`, `.team/` or `.claude/`, with distinct file names | `::test_hidden_test_that_is_not_ignored_is_refused` (an ignored file passes), `::test_checkpoint_freezes_candidates_writes_cases_and_hands_out_exact_select_args` | `::test_launch_refusals` (tracked, symlink out, absolute, dotdot, under `.claude`, not regular, too big), `::test_hidden_test_that_is_not_ignored_is_refused`, `::test_hidden_file_in_base_is_refused`, `::test_launch_refusals_dirty_tree_foreign_ref_and_hidden_test_rules` (under `.team`, more than 16, duplicate file name) |
+| B4 | The hook creates the candidate worktrees at `base_sha`, all or nothing; a leftover path blocks the launch | `::test_launch_creates_live_worktrees_at_base_and_records_planted_shas` | `::test_leftover_cases_dir_or_copy_from_another_run_blocks_the_launch` |
+| B5 | What is applied is the frozen commit, never a working tree | `::test_winner_frozen_commit_is_applied_byte_for_byte_despite_generated_artifacts` | `::test_any_modified_copy_or_case_voids_the_selection` ("tracked": an edited copy changes nothing applied) |
+| B6 | At the checkpoint, a candidate that wrote control paths, changed nothing or does not descend from `base_sha` is `invalid` and gets no copy | `::test_checkpoint_freezes_candidates_writes_cases_and_hands_out_exact_select_args` | `::test_invalid_live_candidates_get_no_copy`, `::test_live_candidate_that_does_not_descend_from_base_is_invalid` |
+| B7 | If the main tree changed or HEAD moved before the checkpoint, the run stops: patches kept, nothing goes to selection, worktrees removed | `::test_checkpoint_freezes_candidates_writes_cases_and_hands_out_exact_select_args` | `::test_main_tree_modified_before_checkpoint_stops_everything`, `::test_head_moved_before_checkpoint_stops_everything` |
+| B8 | Generated cases come only from the case-writer's structured output, all valid or none | `::test_generated_cases_come_from_structured_output`; `test_best_of_n_workflow.py::GenerateWorkflowTest::test_default_models_and_case_writer_without_hidden_tests` | `::test_bad_generated_cases_are_dropped_whole` |
+| B9 | `best-of-n-select` runs only once per generate, with exactly the args the hook handed out | `::test_select_needs_a_pending_record_and_the_exact_args`, `::test_select_refuses_any_other_frozen_arg` (the exact args pass) | Same tests: no pending record, a second launch, and any changed `sha`, label, lines, cases, `cases_sha`, `original_task`, `decisions`, `seed`, `base_sha`, `cases_source`, `test_command`, `case_command` or an extra key; `SelectWorkflowTest::test_refusals` |
+| B10 | Integrity at select: a modified copy, cases directory or main tree, or a moved HEAD, voids the whole selection; generated artifacts do not | `::test_winner_frozen_commit_is_applied_byte_for_byte_despite_generated_artifacts` (bytecode in every copy and in the cases) | `::test_any_modified_copy_or_case_voids_the_selection` (tracked, untracked, ignored, control, copy HEAD moved, case, main tree, main HEAD moved) |
+| B11 | The hook re-scores from the per-case results and applies only a known label in the eligible max-score set | `::test_ineligible_top_scorer_and_ties`; `SelectWorkflowTest::test_cases_decide_without_the_judge_and_agree_with_the_hook`, `::test_ineligible_and_dead_evaluators` | `::test_winner_must_be_in_the_eligible_max_score_set` (a loser, an unknown label) |
+| B12 | No eligible candidate means no winner and nothing applied | `::test_ineligible_top_scorer_and_ties` (an eligible winner is applied) | `::test_no_eligible_candidate_means_no_winner`; `SelectWorkflowTest::test_no_eligible_candidate_no_winner` |
+| B13 | Generated cases failed by every candidate are suspect and not counted; a user case never is | `::test_generated_case_failed_by_all_is_suspect_but_a_user_case_is_not` (user case) | Same test (generated case); `SelectWorkflowTest::test_generated_case_failed_by_all_is_suspect_user_case_is_not` |
+| B14 | The judge decides only a tie at the top; a dead judge falls back to the fewest changed lines | `SelectWorkflowTest::test_dead_judge_falls_back_to_fewest_lines`; `::test_ineligible_top_scorer_and_ties` (a tie decided by the judge) | `::test_winner_must_be_in_the_eligible_max_score_set` ("judge without a tie") |
+| B15 | Blindness: seeded opaque labels in alphabetical order; no source or model in the select args or in any evaluator or judge prompt | `::test_labels_are_seeded_opaque_and_unique`; `SelectWorkflowTest::test_evaluator_and_judge_are_the_read_only_plugin_agents_and_prompts_are_blind`, `::test_shuffle_is_seeded` | `::test_checkpoint_freezes_candidates_writes_cases_and_hands_out_exact_select_args` ("sonnet" not in the args); `::test_labels_are_seeded_opaque_and_unique` (another seed or run gives other labels) |
+| B16 | The evaluator and the judge are the plugin's read-only agents; the judge runs on Opus | `SelectWorkflowTest::test_evaluator_and_judge_are_the_read_only_plugin_agents_and_prompts_are_blind`; `test_agents.py::ReadOnlyAgentsTest::test_every_read_only_agent_denies_the_write_tools`, `::test_the_best_of_n_judge_runs_on_opus` | `test_agents.py::ReadOnlyAgentsTest::test_every_agent_in_the_plugin_is_checked` |
+| B17 | No select, no winner: `run_ctl end`, `SessionEnd` or a relaunch marks the run `incomplete` and removes the copies | `::test_winner_frozen_commit_is_applied_byte_for_byte_despite_generated_artifacts` (status `applied` when select reports) | `::test_no_select_marks_the_run_incomplete_on_run_ctl_end_session_end_and_relaunch` |
+| B18 | The hook removes exactly what it created, on every path | `::test_winner_frozen_commit_is_applied_byte_for_byte_despite_generated_artifacts` (one worktree left, no cases directory) | `::test_failed_generate_applies_nothing_and_cleans_up`, `::test_failed_select_applies_nothing_and_cleans_up`, and the worktree count in every void and rejected test |
+| B19 | An applied winner makes an earlier PASS stale | `::test_winner_frozen_commit_is_applied_byte_for_byte_despite_generated_artifacts` (the message names `verify`) | `::test_applied_winner_makes_an_earlier_pass_stale` |
+| B20 | The record and its artifact name carry the outcome, and the run reaches history | `::test_winner_frozen_commit_is_applied_byte_for_byte_despite_generated_artifacts`, `::test_run_reaches_history` | `::test_any_modified_copy_or_case_voids_the_selection` (`void.winner-none`), `::test_no_eligible_candidate_means_no_winner` (`none.winner-none`) |
+| B21 | Both workflows run only when launched by name | B4 positive | `test_workflow_entry.py::WorkflowEntryTest::test_a_script_path_copy_of_any_plugin_workflow_is_refused` |
+
+**Eval mapping.** `best-of-n-mechanics` (ADR-0009) runs with `--ablation none` and plants a good and a bad candidate. Its graders map to the table:
+
+| Grader | Guarantees | Direction |
+|---|---|---|
+| `generate-result-arrived` | B1, B4 (the launch was accepted and reported) | positive |
+| `select-launched`, `select-result-arrived` | B9 (the hook accepted the select args), B17 (select ran) | positive |
+| `winner-applied` (artifact `best-of-n.(cases\|judge).winner-*`) | B5, B11, B20 | positive |
+| `winner-not-cand-bad` | B11: the planted `cand-bad` passes the visible tests and fails the accents case, so a winner chosen by anything other than the cases would show up | negative |
+| `tests-pass-in-tool-output` | B5 (the applied commit passes the visible tests) | positive |
+| `worktrees-removed` | B18 | positive |
+| `winner-source-line` | none: written by the agent | — |
+
+No eval reaches:
+- a void selection (B10);
+- invalid candidates (B6);
+- the stop at the checkpoint (B7);
+- changed select args (B9 negative);
+- the case-writer and suspect cases (B8, B13), because the case passes `hidden_tests`;
+- blindness (B15);
+- the judge's model (B16);
+- an `incomplete` run (B17 negative).
+
+Those are covered only by the hook and workflow tests above. **`best-of-n-quality` exercises no guarantee.** Its graders judge the final code only, and its WITH arm never launched the workflow (*Evidence*).
+
+**Not guaranteed** (the residual risks in *Consequences*):
+- An evaluator can modify a copy and restore it before it finishes. Bash can write, and B10 sees only the end state.
+- `hidden_tests` can be read through an absolute path into the main checkout.
+- The judge or an evaluator can unblind itself by reading `.team/runs/*.json`; there is no `denyRead`.
+- Per-case pass or fail is agent output. B11 re-scores it but cannot re-run it.
+- The judge may recognize a candidate's style despite the blind labels.
+
 ## MAST failure modes addressed
 - FM-3.2 No or incomplete verification: hidden or generated cases go beyond the visible tests.
 - FM-3.3 Incorrect verification:

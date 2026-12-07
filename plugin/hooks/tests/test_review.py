@@ -109,6 +109,30 @@ class ReviewFlowTest(HookTestCase):
         self.assertEqual(rec["verdict"], "APPROVE")
         self.assertNotIn("coerced", rec)
 
+    def test_changes_requested_with_only_nits_is_kept(self):
+        """The hook only ever coerces toward the stricter verdict: it never loosens one."""
+        self.start_run()
+        self.launch()
+        self.notify(review("CHANGES_REQUESTED", [finding("nit")]))
+        rec = self.run_state()["review"]
+        self.assertEqual(rec["verdict"], "CHANGES_REQUESTED")
+        self.assertNotIn("coerced", rec)
+
+    def test_notification_with_other_task_id_ignored(self):
+        self.start_run()
+        self.launch()
+        self.notify(**{"<task-id>wfixture02": "<task-id>wforged"})
+        run = self.run_state()
+        self.assertNotIn("review", run)
+        self.assertIsNotNone(run["pending_review"])
+
+    def test_failed_status_records_nothing(self):
+        self.start_run()
+        self.launch()
+        r = self.notify(**{"<status>completed": "<status>failed"})
+        self.assertNotIn("review", self.run_state())
+        self.assertIn("did not complete", self.context(r))
+
     def test_invalid_results_rejected(self):
         upgraded = dict(finding("nit", verifier_severity="blocker"), severity="blocker")
         unverified_lowered = dict(finding("major", status="unverified"), severity="nit")
@@ -222,6 +246,25 @@ class TruncatedResultTest(HookTestCase):
         self.write_record("wf_fixture-0001", {"verdict": "PASS", "findings": []}, task_id="wfixture01")
         self.notify_truncated("userpromptsubmit_task_notification", '{"verdict":"PASS","findings":[]}')
         self.assertEqual(self.run_state()["verdict"]["verdict"], "PASS")
+
+    def launch_verify(self):
+        self.start_run()
+        self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify"))
+        self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_launched"))
+
+    def test_truncated_verify_without_record_says_so(self):
+        self.launch_verify()
+        r = self.notify_truncated("userpromptsubmit_task_notification", '{"verdict":"PASS","findings":[]}')
+        self.assertIsNone(self.run_state()["verdict"])
+        self.assertIn("truncated", self.context(r))
+
+    def test_verify_record_of_another_launch_is_ignored(self):
+        self.launch_verify()
+        for task_id, status in (("wother", "completed"), ("wfixture01", "running")):
+            with self.subTest(task_id=task_id, status=status):
+                self.write_record("wf_fixture-0001", {"verdict": "PASS", "findings": []}, task_id=task_id, status=status)
+                self.notify_truncated("userpromptsubmit_task_notification", '{"verdict":"PASS","findings":[]}')
+                self.assertIsNone(self.run_state()["verdict"])
 
 
 class PathInvalidTest(HookTestCase):

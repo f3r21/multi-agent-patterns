@@ -17,7 +17,9 @@ the fallback, for two reasons: it cuts <result> at about 8000 characters (v2.1.3
 The fallback undoes that escaping before parsing.
 
 Every prompt that is not a notification: record which patterns it names, as names only, in the session's
-file (an idle record outside a run), for the confirmation gate of on_run_entry.py (ADR-0011).
+file (an idle record outside a run), for the confirmation gate of on_run_entry.py (ADR-0011). It also clears
+the session's max_rounds escalation: a FAIL at max_rounds in a pattern run writes it, and on_run_entry.py
+refuses new verifications while it exists (ADR-0001).
 
 Every prompt (not only notifications): the first one in a run that the sandbox does not protect repeats the
 run-start sandbox warning as systemMessage, for the user only. The run-start copy is drawn under the tool call
@@ -217,6 +219,8 @@ prompt = payload.get("prompt") or ""
 if "<task-notification>" not in prompt:
     # Only the user's own prompt confirms a pattern launch (ADR-0011). Never blocks ordinary work.
     if payload.get("session_id"):
+        # The user has spoken: a max_rounds escalation (ADR-0001) is answered.
+        rs.clear_escalation(rs.project_root(payload), payload["session_id"])
         try:
             rs.note_prompt(rs.project_root(payload), payload["session_id"], trigger.named_patterns(prompt))
         except rs.StateError as e:
@@ -345,7 +349,9 @@ if record is not None and kind == "verify":
         if record.get("coerced"):
             message += " (The verifier said PASS, but a blocker or major finding makes it FAIL.)"
         if n >= max_rounds and updated.get("pattern") not in rs.EPHEMERAL:
-            message += (" max_rounds reached: stop iterating and escalate to the human with these findings.")
+            rs.escalate(root, sid, {"run_id": updated.get("run_id"), "round": n, "findings": record["findings"]})
+            message += (" max_rounds reached: stop iterating and escalate to the human with these findings. "
+                        "New verifications are blocked in this session until the user's next message.")
 elif record is not None:
     message = "Review {} recorded for diff {}: {} finding(s) ({} unverified), {} refuted, {} over the cap ({} blocker/major).".format(
         record["verdict"], current[:12], len(record["findings"]), record["unverified"], len(record["refuted"]),

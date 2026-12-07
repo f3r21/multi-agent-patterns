@@ -22,6 +22,11 @@ run(stub.args, async () => stub.result, () => {}, () => {})
 PROMPT_HARNESS = HARNESS.replace("run(stub.args, async () => stub.result,",
                                  "const prompts = []\nrun(stub.args, async p => { prompts.push(p); return stub.result },").replace(
     "console.log(JSON.stringify(r))", "console.log(JSON.stringify({ result: r, prompts }))")
+
+# Same, but agent() records its opts (ADR-0001: the TaskCompleted journal check finds the verifier by its label).
+OPTS_HARNESS = HARNESS.replace("run(stub.args, async () => stub.result,",
+                               "const calls = []\nrun(stub.args, async (p, o) => { calls.push(o); return stub.result },").replace(
+    "console.log(JSON.stringify(r))", "console.log(JSON.stringify({ result: r, calls }))")
 BASE = "b" * 40
 
 
@@ -65,6 +70,18 @@ class VerifyWorkflowTest(unittest.TestCase):
 
     def prompts(self, args):
         return run_node(PROMPT_HARNESS, VERIFY_JS, {"args": args, "result": {"verdict": "PASS", "findings": []}})
+
+    def test_one_plugin_verifier_labelled_verifier_with_the_task_and_decisions_verbatim(self):
+        calls = run_node(OPTS_HARNESS, VERIFY_JS, {"args": self.ARGS, "result": {"verdict": "PASS", "findings": []}})["calls"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((calls[0]["agentType"], calls[0]["label"]), ("multi-agent-patterns:verifier", "verifier"))
+        self.assertIn("schema", calls[0])
+        prompt = self.prompts(self.ARGS)["prompts"][0]
+        self.assertIn("<original_task>\nImplement slugify.\n</original_task>\n<decisions>\n- none\n</decisions>", prompt)
+
+    def test_without_decisions_the_block_says_none_recorded(self):
+        prompt = self.prompts({"original_task": "Implement slugify."})["prompts"][0]
+        self.assertIn("<decisions>\n(none recorded)\n</decisions>", prompt)
 
     def test_the_verifier_reads_the_diff_against_head_by_default(self):
         prompt = self.prompts(self.ARGS)["prompts"][0]

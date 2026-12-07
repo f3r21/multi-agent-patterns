@@ -286,6 +286,39 @@ def note_prompt(root, sid, named):
         _write(root, sid, record)
 
 
+def escalation_path(root, sid):
+    return os.path.join(root, ".team", "escalations", "{}.json".format(sid))
+
+
+def escalate(root, sid, record):
+    """ADR-0001: the verify loop of a pattern run reached max_rounds with a FAIL. Kept outside the run record,
+    so ending the run or starting another one does not clear it; only the user's next prompt does."""
+    path = escalation_path(root, sid)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "{}.tmp.{}".format(path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(record, f, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def escalation(root, sid):
+    """The session's escalation record, or None. An unreadable one still counts as escalated."""
+    path = escalation_path(root, sid)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path) as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def clear_escalation(root, sid):
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(escalation_path(root, sid))
+
+
 def named_in_last_prompt(root, sid):
     record = load_run(root, sid)
     return set((record or {}).get("prompt_named") or [])

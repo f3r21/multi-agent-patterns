@@ -73,6 +73,17 @@ class TeamOwnershipTest(HookTestCase):
         self.assertExit(self.edit("tests/test_counts.py", agent_type=None), 0)  # the lead
         self.assertExit(self.edit("tests/test_counts.py", agent_type="verifier-1"), 0)  # not a lane
 
+    def test_multiedit_and_notebookedit_follow_ownership(self):
+        self.start_run(pattern="parallel-lanes")
+        rs.update(self.root, S1, lambda r: r.update(owners={"lane-b": ["textkit/counts.py", "notes/"]}))
+        for tool, key, inside, outside in (("MultiEdit", "file_path", "textkit/counts.py", "tests/test_counts.py"),
+                                          ("NotebookEdit", "notebook_path", "notes/a.ipynb", "other/a.ipynb")):
+            for rel, code in ((inside, 0), (outside, 2)):
+                with self.subTest(tool=tool, rel=rel):
+                    p = self.payload("pretooluse_edit_teammate_out_of_scope", tool_name=tool,
+                                     tool_input={key: os.path.join(self.root, rel)})
+                    self.assertExit(self.run_hook("gate_control_files.py", p), code)
+
     def test_no_run_no_ownership_gate(self):
         p = self.payload("pretooluse_edit_teammate_out_of_scope", session_id=S2)
         self.assertExit(self.run_hook("gate_control_files.py", p), 0)
@@ -291,6 +302,27 @@ class LanesWorkflowTest(HookTestCase):
         self.assertIn("did not complete", self.context(r))
         self.assertEqual(self.read("textkit/slug.py"), "def slugify(text):\n    return text\n")
         self.assertEqual(len(self.worktrees()), 1)
+
+    def test_notification_for_another_launch_is_ignored(self):
+        self.assertExit(self.launch(), 0)
+        self.lane_writes("lane-a", {"textkit/slug.py": "def slugify(text):\n    return text.lower()\n"})
+        p = self.payload("userpromptsubmit_review_notification")
+        p["prompt"] = p["prompt"].replace("toolu_fixture_07", "toolu_forged_99")
+        self.assertExit(self.run_hook("on_verdict.py", p), 0)
+        self.assertEqual(self.read("textkit/slug.py"), "def slugify(text):\n    return text\n")
+        self.assertIsNotNone(self.run_state()["pending_lanes"])
+        self.assertEqual(len(self.worktrees()), 3)
+
+    def test_a_lane_without_a_task_is_refused(self):
+        for task in (None, "  "):
+            with self.subTest(task=task):
+                lane = {"name": "lane-a", "scope": ["textkit/slug.py"]}
+                if task is not None:
+                    lane["task"] = task
+                r = self.launch(self.lanes_args(lanes=[lane]))
+                self.assertExit(r, 2)
+                self.assertIn("needs a task", r.stderr)
+                self.assertEqual(len(self.worktrees()), 1)
 
     def test_other_worktrees_are_left_alone(self):
         keep = os.path.join(self.root, ".claude", "worktrees", "user-own")

@@ -57,6 +57,45 @@ A **dynamic workflow** by default:
   - Have the trigger skill route review requests to the workflow.
   - Measure the effect with `runs_using_plugin_agents`.
 
+## Guarantees
+Each guarantee with the test that exercises it in the positive and in the negative (ADR-0010). Test files are in `plugin/hooks/tests/`. `test_review_workflow.py` runs `review.js` under Node with a stubbed `agent()`; `test_review.py` runs the hooks on synthetic payloads.
+
+| # | Guarantee | Positive | Negative |
+|---|---|---|---|
+| R1 | Every finder and verifier prompt carries `<original_task>` and `<decisions>` from `args`; no `original_task`, no run | `test_review_workflow.py::test_every_prompt_carries_the_task_and_no_label_is_verifier` | `::test_missing_original_task_refuses_to_run` |
+| R2 | The agent schemas carry no length or count caps (the harness would kill the agent instead) | `test_workflow_schemas.py::test_no_caps_in_agent_schemas`, `::test_every_workflow_is_covered` | `::test_the_check_sees_a_cap` |
+| R3 | One finder per dimension; a finder with no result aborts the review | `test_review_workflow.py::test_no_findings_approves` | `::test_missing_finder_throws` |
+| R4 | Each finding gets a verifier, retried once; a finding nobody verified stays `unverified` with the finder's severity | `::test_verifier_retry_that_answers_confirms` | `::test_verifier_failing_twice_leaves_finding_unverified`; `test_review.py::ReviewFlowTest::test_invalid_results_rejected` ("unverified lowered severity") |
+| R5 | A refutation drops a finding only with at least 20 characters of evidence, in the workflow and again in the hook; the floor applies to refutations only | `test_review_workflow.py::test_refuted_blocker_is_dropped`, `::test_confirmation_with_short_evidence_stays_confirmed`; `test_review.py::ReviewFlowTest::test_refutation_with_evidence_stays_refuted` | `test_review_workflow.py::test_refutation_without_evidence_is_unverified`; `test_review.py::ReviewFlowTest::test_refutation_without_evidence_becomes_unverified` |
+| R6 | A confirmed finding has the less severe of the two ratings, and both are kept; a verifier cannot raise it | `test_review_workflow.py::test_severity_is_the_less_severe_and_both_are_kept` | `test_review.py::ReviewFlowTest::test_invalid_results_rejected` ("verifier upgraded severity") |
+| R7 | At most 5 findings per dimension, most severe first; a capped blocker or major still blocks | `test_review_workflow.py::test_cap_drops_nits_before_majors` | `::test_cap_keeps_most_severe_and_capped_blocking_requests_changes`; `test_review.py::ReviewFlowTest::test_approve_with_capped_blocking_is_coerced`, `::test_invalid_results_rejected` ("capped_blocking over capped") |
+| R8 | The verdict comes from code: `CHANGES_REQUESTED` with any confirmed or unverified blocker or major, or a capped one | `test_review_workflow.py::test_only_nits_approve`, `::test_no_findings_approves` | `::test_confirmed_blocker_requests_changes` |
+| R9 | The hook re-applies the verdict rule and only ever coerces toward the stricter verdict | `test_review.py`, `ReviewFlowTest::test_nits_only_stay_approve`, `::test_changes_requested_with_only_nits_is_kept` | `::test_approve_with_blocking_finding_is_coerced` |
+| R10 | The hook rejects a result off the schema or the rules | `::test_approve_persisted_by_hook` | `::test_invalid_results_rejected` |
+| R11 | Only this launch's notification is accepted: same `<tool-use-id>` and `<task-id>`, status `completed` | `::test_pending_review_captured_with_hash_and_launch_ids`, `::test_approve_persisted_by_hook` | `::test_notification_for_other_tool_use_ignored`, `::test_notification_with_other_task_id_ignored`, `::test_failed_status_records_nothing` |
+| R12 | The review is stored only if the diff is unchanged since launch | `::test_approve_persisted_by_hook` | `::test_code_changed_during_review_discards_it` |
+| R13 | A cut notification is read from this launch's workflow record | `TruncatedResultTest::test_truncated_review_read_from_record` | `::test_truncated_without_record_says_so`, `::test_record_of_another_launch_is_ignored` |
+| R14 | A review never touches Pattern 1 state, and its journal never satisfies the Pattern 1 gate | `ReviewFlowTest::test_review_does_not_touch_pattern_1_state` | `::test_review_journal_does_not_satisfy_completion_gate` |
+| R15 | Outside a run, a Workflow launch opens an ephemeral run that ends once every launch reported; a typed `/review` opens none | `::test_review_outside_run_opens_and_closes_ephemeral_run`, `::test_ephemeral_run_ends_only_after_verify_and_review_report` | `::test_typed_review_command_does_not_open_run` |
+| R16 | A finding whose `file:line` is not in the repo is marked `path_invalid` and reported, not dropped | `PathInvalidTest::test_file_line_checked_inside_repo_and_reported_not_dropped` (valid paths) | Same test (missing file, line past the end, outside the repo) |
+| R17 | The result fits the notification: text fields are clipped until the JSON is at most 7000 characters | `test_review_workflow.py::test_short_fields_are_not_clipped` | `::test_fifteen_long_findings_fit_the_notification` |
+| R18 | `diff_base` only in a `super-team` run, and equal to the run's base | `::test_every_prompt_names_the_diff_against_head_by_default_or_the_diff_base`; `test_super_team.py::DiffBaseTest::test_the_launch_binds_to_the_base_not_to_head` | `DiffBaseTest::test_verify_and_review_must_name_the_runs_base`; `HeadScopeTest::test_a_diff_base_outside_super_team_is_refused` |
+| R19 | `review` runs only when launched by name, and outside a run only when the user named it | `test_workflow_entry.py::WorkflowEntryTest::test_a_launch_by_name_is_recorded` | `::test_an_inline_copy_is_refused`, `::test_a_script_path_copy_of_any_plugin_workflow_is_refused`; `test_trigger_gate.py::GateTest::test_unnamed_workflow_outside_a_run_is_refused_before_any_side_effect` |
+| R20 | The reviewers and the finding-verifier deny every file-writing tool in their frontmatter | `test_agents.py::ReadOnlyAgentsTest::test_every_read_only_agent_denies_the_write_tools` | `::test_every_agent_in_the_plugin_is_checked` (a new agent fails until it is classified) |
+| R21 | In a `super-team` run, `[IMPL]` closes only with an APPROVE bound to the current diff | `test_super_team.py::ClosureS4Test::test_impl_closes_with_pass_and_approve_on_the_current_diff` | `::test_impl_without_a_review_is_refused`, `::test_changes_requested_is_refused`, `::test_an_approve_for_an_older_diff_is_refused` |
+
+End to end: `review-mechanics` (ADR-0009). Its graders are positive only: `workflow-launched` (R19), `result-arrived` bound to the launch's `tool_use_id` (R1 did not refuse, R11), `run-opened` (R15). The `verdict-line` grader is written by the agent and covers no guarantee.
+
+**Not guaranteed.**
+- **A severity downgrade cannot loosen the verdict.** R6 takes the less severe rating, so a verifier can confirm a blocker or major as a nit, and that **can produce an APPROVE**. R9 covers the hook's coercion of the verdict, not severities. `finder_severity` and `verifier_severity` are kept so the frequency can be measured before deciding whether the design changes (tracked in [#15](https://github.com/f3r21/multi-agent-patterns/issues/15)).
+- **Read-only reviewers.** R20 is frontmatter enforced by the harness. Reviewers and verifiers keep Bash, so they can still write.
+- **A review that cannot be forged.** The stored `run.review` is not cross-checked against the workflow journal, unlike the Pattern 1 PASS (*Known gaps*).
+- **That specialists run only through the workflow.** They can be spawned with `Agent` directly, without any of the guarantees above (*Known gaps*).
+- **That a refutation is right.** The 20-character floor stops empty refutations, not a confident wrong one. Verifier evidence starting with real command output is a prompt rule; R16 is its code backstop.
+- **The meaning of blocker, major and nit.** Only the enum is in the schema; the rubric is prompt text.
+- **Outside Pattern 7, nothing gates on a review.**
+- **Debate mode** is not implemented.
+
 ## MAST failure modes addressed
 - FM-3.2 No or incomplete verification: every finding is verified independently.
 - FM-3.3 Incorrect verification: false positives are refuted before reporting.

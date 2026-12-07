@@ -14,6 +14,9 @@ Confirmation gate (ADR-0011): outside an active run, a pattern Workflow or patte
 the user's latest prompt names that pattern (on_verdict.py records it). The recommender and fleet skills
 open no run and are never gated.
 
+Escalation (ADR-0001): while the session has a max_rounds escalation (written by on_verdict.py), a verify
+launch or a build-verify run is refused, run or no run, until the user's next prompt clears it.
+
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
 import glob
@@ -43,6 +46,9 @@ def workflow_args(tool_input):
             return {}
     return args if isinstance(args, dict) else {}
 
+
+# Blocked while the session has a max_rounds escalation (ADR-0001); only the user's next prompt clears it.
+ESCALATION_GATED = ("verify", "build-verify")
 
 META = re.compile(r"export const meta = \{.*?\bname:\s*'([^']*)'.*?\bdescription:\s*'([^']*)'", re.S)
 WORKFLOWS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workflows")
@@ -133,6 +139,11 @@ if short in rs.EPHEMERAL and event == "UserPromptExpansion":
     sys.exit(0)
 
 root, sid = rs.project_root(payload), payload.get("session_id")
+escalated = rs.escalation(root, sid) if sid and short in ESCALATION_GATED else None
+if escalated is not None:
+    rs.block("{} not launched: the verify loop reached max_rounds (round {}) with FAIL, findings: {}. Stop and "
+             "ask the user how to proceed; new verifications in this session stay blocked until the user's next "
+             "message (ADR-0001).".format(short, escalated.get("round", "?"), json.dumps(escalated.get("findings"))))
 run = rs.guarded_run(payload)
 if payload.get("tool_name") == "Workflow":
     launch_args = workflow_args(payload.get("tool_input") or {})
