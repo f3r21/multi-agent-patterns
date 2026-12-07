@@ -27,6 +27,13 @@ class TaskCreatedTest(HookTestCase):
         p = self.payload("taskcreated_missing_original_task", task_description=BOTH)
         self.assertExit(self.run_hook("gate_handoff.py", p), 0)
 
+    def test_decisions_without_original_task_rejected(self):
+        self.start_run()
+        p = self.payload("taskcreated_missing_original_task", task_description="<decisions>\n- none\n</decisions>")
+        r = self.run_hook("gate_handoff.py", p)
+        self.assertExit(r, 2)
+        self.assertIn("<original_task>", r.stderr)
+
     def test_ephemeral_verify_run_does_not_gate_tasks(self):
         self.start_run(pattern="verify")
         self.assertExit(self.run_hook("gate_handoff.py", self.payload("taskcreated_missing_original_task")), 0)
@@ -55,4 +62,25 @@ class AgentSpawnTest(HookTestCase):
         p = self.payload("pretooluse_agent_lead_spawn_lane")
         p["tool_input"] = {"description": "Find callers", "prompt": "Find callers of slugify.",
                            "subagent_type": "Explore"}
+        self.assertExit(self.run_hook("gate_handoff.py", p), 0)
+
+    def test_plugin_agent_with_both_blocks_accepted(self):
+        self.start_run()
+        p = self.payload("pretooluse_agent_lead_spawn_lane")
+        p["tool_input"] = {"description": "Verify", "prompt": BOTH, "subagent_type": "multi-agent-patterns:verifier"}
+        self.assertExit(self.run_hook("gate_handoff.py", p), 0)
+
+    def test_decisions_without_original_task_rejected(self):
+        self.start_run()
+        p = self.payload("pretooluse_agent_lead_spawn_lane")
+        p["tool_input"]["prompt"] = "<decisions>\n- none\n</decisions>\nImplement slugify."
+        r = self.run_hook("gate_handoff.py", p)
+        self.assertExit(r, 2)
+        self.assertIn("lacks <original_task>.", r.stderr)
+
+    def test_spawn_inside_an_ephemeral_run_is_not_gated(self):
+        """The six workflow runs are ephemeral: their workflows put the blocks in every prompt in code."""
+        self.start_run(pattern="review")
+        p = self.payload("pretooluse_agent_lead_spawn_lane")
+        p["tool_input"]["prompt"] = "Implement slugify."
         self.assertExit(self.run_hook("gate_handoff.py", p), 0)
