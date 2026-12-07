@@ -27,7 +27,7 @@
   },
   "sandbox": {
     "excludedCommands": [
-      "scripts/eval.sh"
+      "scripts/eval.sh *"
     ]
   }
 }
