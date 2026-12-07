@@ -105,7 +105,7 @@ m1-spike (`docs/research/m1-spike-results.md`, Q3): two runs of a one-agent work
 
 ## Validation
 - In `-p` mode (and the Agent SDK) teammates are not spawned; a named subagent runs as a plain subagent. `claude plugin eval` runs in `-p`, so it covers only the workflow carrier (and the fallback without teams).
-- The teammate carrier is covered by hook unit tests with synthetic payloads (no LLM) and by an interactive tmux harness or dogfooding in M4 (ADR-0009).
+- The teammate carrier is covered by hook unit tests with synthetic payloads (no LLM) and by an interactive tmux harness or dogfooding in v1.1 (ADR-0009).
 
 ## Consequences
 - Cost: one extra fresh agent per round, plus re-verification after any edit. Token use explains ~80% of variance in multi-agent performance (SCOPE.md §3.5), so `max_rounds` stays small.

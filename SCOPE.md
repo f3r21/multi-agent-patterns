@@ -23,6 +23,8 @@ Un **plugin de Claude Code** que implementa los **7 patrones multi-agente** de f
 
 Además, hay gobierno de la flota (registry, changelog, feedback, métricas) y `COORDINATOR.md` al cierre.
 
+> **Enmienda (2026-12-07).** La v1 es **A + C**: los criterios de ADR-0010 (calidad incluida) y la publicación (`docs/milestones/v1-plan.md`). Pasan a la **v1.1** y ya no bloquean la v1: correr los 7 patrones en arxiv-digest (dogfooding), el gobierno de la flota (skill de flota, REGISTRY, CHANGELOG, FEEDBACK) y las métricas de uso. `COORDINATOR.md` sigue en la v1 (lo escribe el Patrón 7). Ver la enmienda de la misma fecha en ADR-0010.
+
 ## 2. Decisiones tomadas
 
 | Tema | Decisión |
@@ -33,7 +35,7 @@ Además, hay gobierno de la flota (registry, changelog, feedback, métricas) y `
 | Agentes | **Rediseño desde cero.** Se dividen por *contexto*, no por rol de organigrama. Los 17 de Antigravity solo como referencia |
 | Patrones en v1 | **Los 7** |
 | Evaluación | `claude plugin eval`: casos golden con graders, comparados contra baseline sin plugin |
-| Gobierno | Skill de gestión de flota, REGISTRY / CHANGELOG / FEEDBACK, métricas de uso, `COORDINATOR.md` |
+| Gobierno | Skill de gestión de flota, REGISTRY / CHANGELOG / FEEDBACK, métricas de uso (v1.1, enmienda del 2026-12-07), `COORDINATOR.md` |
 | Idioma | Prompts, skills y workflows en **inglés**. Conversación contigo en español |
 | Plan | **Max 5x**. Presupuesto de tokens moderado: Council liviano por defecto, `workflowSizeGuideline` en `medium` |
 | Testbed | `arxiv-digest`, donde ya están las Oleadas 2 y 3 de Antigravity, que sirven de comparación |
@@ -127,8 +129,9 @@ Partir del mínimo que exigen los patrones y crecer solo con evidencia de FEEDBA
 | M1 | Agentes núcleo + patrones 1, 5 y 6 (+ hook de `<original_task>`, si es factible) |
 | M2 | Patrones 2 (con hook de propiedad de archivos) y 3 (worktrees) |
 | M3 | Patrones 4 y 7 + `COORDINATOR.md` |
-| M4 | Gobierno (skill de flota, REGISTRY, CHANGELOG, FEEDBACK) + métricas de uso + dogfooding en arxiv-digest |
-| v1 | Cada patrón cumple ADR-0010 (mecánica, garantías probadas en positivo y negativo, y calidad medida o *Ceiling exit*) → preparar la publicación |
+| M4 | Trigger de descubrimiento: skill recomendadora, regla de sesión y compuerta de confirmación (ADR-0011). El gobierno y el dogfooding que tenía antes pasaron a la v1.1 (enmienda del 2026-12-07) |
+| v1 | Cada patrón cumple ADR-0010 (mecánica, garantías probadas en positivo y negativo, y calidad medida o *Ceiling exit*) + publicación (C) |
+| v1.1 | Gobierno (skill de flota, REGISTRY, CHANGELOG, FEEDBACK) + métricas de uso + dogfooding en arxiv-digest (`docs/milestones/v1-plan.md`, *v1.1*) |
 
 ## 9. Preguntas abiertas para resolver en M0
 

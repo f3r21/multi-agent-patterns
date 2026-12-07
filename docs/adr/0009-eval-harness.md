@@ -20,7 +20,7 @@ Three layers, each covering what the others cannot:
 |---|---|---|---|
 | (a) Plugin evals | `claude plugin eval`, WITH vs W/OUT arms | Workflow patterns (#3, #4, #5) and the **fallback** mode (subagents + workflows) of #1, #2, #6, #7 | Tokens, per pattern |
 | (b) Hook unit tests | `python3 -m unittest discover -s plugin/hooks/tests` | Every gate's decision on synthetic payloads in the real format (`plugin/hooks/tests/fixtures/payloads/`) | Free, deterministic, before every commit |
-| (c) Team mode | Interactive tmux harness (like `prototypes/teams-lab/TEST_PLAN.md`) or dogfooding in arxiv-digest (M4) | Agent-team carriers of #1, #2, #5 debate, #6, #7 | Manual; no automatic Δ |
+| (c) Team mode | Interactive tmux harness (like `prototypes/teams-lab/TEST_PLAN.md`) or dogfooding in arxiv-digest (v1.1) | Agent-team carriers of #1, #2, #5 debate, #6, #7 | Manual; no automatic Δ |
 
 ### Layer (a) in detail
 - **Location.** The eval dir must sit under the plugin root (`--eval-dir` rejects `..`), so suites live in `plugin/evals/`, the default.

@@ -1,6 +1,6 @@
 # ADR-0010: v1 exit criterion per pattern
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-01
 - **Pattern:** cross-cutting (release criterion for #1–#7)
 
@@ -35,6 +35,8 @@ A pattern **passes v1** when it meets all four conditions below.
 4. **Trigger.** If the pattern depends on the model discovering it on its own, the discovery finding is recorded (as ADR-0009 did for Pattern 5). The quality measurement then waits for the explicit trigger of M4 (the recommender skill and confirmation gate, ADR-0011) and does not block v1. The pattern still has to meet conditions 1 and 2.
 
 v1 as a whole also keeps the rest of SCOPE.md §1: fleet governance (REGISTRY, CHANGELOG, FEEDBACK, usage metrics) and `COORDINATOR.md`.
+
+> **Amendment (2026-12-07).** v1 is now A + C: the four conditions above for every pattern (quality, condition 3, included) and publication (`docs/milestones/v1-plan.md`, *Decisions*). Fleet governance (REGISTRY, CHANGELOG, FEEDBACK, the fleet skill), usage metrics and dogfooding the 7 patterns in arxiv-digest move to **v1.1** and no longer block v1. `COORDINATOR.md` stays in v1: Pattern 7 writes it and is already built (ADR-0007). SCOPE.md §1, §2 and §8 changed with this amendment. Status moved from proposed to accepted on the same date.
 
 ### Status on 2026-12-01
 | # | Pattern | 1. Mechanics | 2. Guarantees | 3. Quality | 4. Trigger |
