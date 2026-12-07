@@ -47,6 +47,21 @@ End to end: no `claude plugin eval` case reaches `gate_handoff.py`. The workflow
 - **`<decisions>` in workflows.** `args.decisions` is optional; without it the block says "(none recorded)". Both blocks are required only for tasks and spawns in a skill run.
 - **Handoffs inside ephemeral runs and outside runs.** An ad hoc `Agent` spawn there is not gated (H4).
 
+## Mechanics (ADR-0010, condition 1)
+Pattern 6 has no `mechanics` eval case. The hook unit tests above cover its mechanics, for these reasons:
+- **No eval can reach the gate.** `gate_handoff.py` acts only on `TaskCreated` and on `PreToolUse(Agent)` inside a skill run. Under `claude -p` teammates are not spawned, so there are no team tasks (see *Validation*). The mechanics cases launch workflows, whose runs are ephemeral and exempt (H4). A case could only reach the gate by asking the lead for an ad hoc `Agent` spawn inside a skill run, which tests the lead's compliance with a prompt more than the hook.
+- **The hook tests run the real gate.** `test_handoff.py`, `test_super_team.py::VerbatimS2Test` and `test_run_state.py::GuardTest` run the real hook script as a subprocess, on payloads in the format recorded in teams-lab. That is what an eval would exercise.
+- **The workflow side already runs end to end.** Every mechanics case exercises H5 and H6 in the positive, because a workflow that lacked `original_task` would throw and no `result-arrived` grader would pass:
+  - `result-arrived` in `review-mechanics`, `lanes-mechanics` and `verify-mechanics`;
+  - `select-result-arrived` in `best-of-n-mechanics` (H7: the select args matched the frozen `original_task`);
+  - `decisions-block-echoed` in `council-mechanics` (H9);
+  - `review-arrived` in `super-team-mechanics` (H8: the review launch passed the S2 check on `args.decisions`).
+
+**Revisit when** any of these holds:
+- `claude -p` or the Agent SDK spawn real teammates, so `TaskCreated` fires in an eval;
+- the eval harness exposes hook decisions (exit codes or block messages) in its trace, so a negative can be graded;
+- a mechanics case needs an ad hoc `Agent` handoff inside a skill run for another reason.
+
 ## MAST failure modes addressed
 - FM-1.1 Disobey task specification: the original wording reaches every agent.
 - FM-1.4 Loss of conversation history: decisions travel with the task instead of living only in the lead's context.

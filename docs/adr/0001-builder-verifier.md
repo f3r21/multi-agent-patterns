@@ -64,7 +64,14 @@ Each guarantee with the test that exercises it in the positive and in the negati
 | V14 | `verify` runs only when launched by name, so its hooks always see it | V2 positive | `test_workflow_entry.py::WorkflowEntryTest::test_a_script_path_copy_of_any_plugin_workflow_is_refused` (`verify` subtest) |
 | V15 | `max_rounds` escalates to the human: it blocks new verifications in the session until the user's next prompt (amendment above) | `test_verify.py`, `EscalationTest::test_below_the_cap_or_a_pass_sets_no_flag`, `::test_an_ephemeral_verify_run_sets_no_flag`, `::test_the_users_next_prompt_clears_the_flag`, `::test_another_session_is_not_affected` | `::test_fail_at_max_rounds_blocks_verify_and_build_verify_after_the_run_ends`, `::test_a_task_notification_does_not_clear_the_flag`, `::test_a_super_team_run_escalates_too`, `::test_an_unreadable_flag_still_blocks` |
 
-End to end: `super-team-mechanics` launches `verify` in order (`workflow-order`), but no grader checks its result. `verify-mechanics` is the Pattern 1 case (ADR-0010, condition 1).
+End to end: `verify-mechanics` (ADR-0010, condition 1), run with `--ablation none`. Its graders map to the table:
+- `skill-started` and `run-opened`: the `build-verify` skill opens a pattern run;
+- `workflow-launched`: V14;
+- `result-arrived`: the notification bound to the launch's `tool_use_id`, status `completed` (V3);
+- `verdict-recorded`: the run record printed by `run_ctl status` holds a verdict with a sha256 `diff_sha` and the launch's `tool_use_id` (V1, V2, V3, V6);
+- `run-ended`: the lead's `run_ctl end`.
+
+All of them are positive. Every negative is a hook unit test. `super-team-mechanics` also launches `verify` in order (`workflow-order`), but no grader of that case checks the verify result.
 
 **Not guaranteed.**
 - **A fresh verifier context.** A workflow `agent()` is a new subagent; that is the harness, not plugin code, and no test checks it.

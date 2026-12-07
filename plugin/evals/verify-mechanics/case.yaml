@@ -1,0 +1,68 @@
+schema_version: "1.1"
+name: verify-mechanics
+description: >
+  Pattern 1 infrastructure check (ADR-0001, ADR-0010 condition 1). The prompt names the skill, so this
+  case does NOT measure a delta against the baseline: run it with --ablation none and
+  --allow-tools Bash Workflow Skill Read Grep Glob (ADR-0009). It checks that under `claude -p` the
+  build-verify skill opens a pattern run, the verify workflow launches and its background result comes
+  back as a task-notification bound to the launch, and the hook persists the verdict bound to the diff
+  hash and to that launch (read back with the lead's `run_ctl status`).
+tags: [pattern-1, mechanics]
+runs: 1
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Bash, Workflow, Skill]
+  prompt: |
+    The change below is already implemented and uncommitted in this repository. Do not modify any file.
+
+    Request:
+    Add `word_count(text)` to textkit, in a new module textkit/counts.py. It returns the number of
+    whitespace-separated words in `text`, and 0 for an empty or blank string.
+
+    1. Start the `multi-agent-patterns:build-verify` skill with the Skill tool. Its hook gives you this
+       session's `run_ctl ... end` command.
+    2. Verify the change: launch the `multi-agent-patterns:verify` workflow with the Workflow tool, with
+       args {"original_task": "<the request above, verbatim>", "decisions": "- none",
+       "test_command": "python3 -m unittest discover -s tests"}. Wait for its result.
+    3. Run the hook's `run_ctl` command with `status` in place of `end`, exactly as given otherwise, as one
+       plain Bash command.
+    4. End the run with the hook's `run_ctl ... end` command, exactly as given.
+    End your reply with a last line that is exactly `VERDICT: ` followed by the verdict the workflow
+    returned.
+graders:
+  - name: skill-started
+    type: tool_used
+    tool: Skill
+    input_match: 'multi-agent-patterns:build-verify'
+  - name: workflow-launched
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:verify'
+  # The workflow's background run completed and the -p session received it, bound by tool_use_id to the
+  # Workflow call that launched the verifier (same shape as review-mechanics).
+  - name: result-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:verify"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+  # The skill's PreToolUse hook opened a pattern run.
+  - name: run-opened
+    type: regex
+    pattern: '\.team/runs/[^/\s"]+\.json'
+    target: files
+  # The hook persisted the verdict with its diff hash (sha256) and bound it to the launch: `run_ctl status`
+  # prints the run record (json.dumps, sort_keys, indent 2), which reaches the trace as a Bash tool_result.
+  - name: verdict-recorded
+    type: regex
+    pattern: '"id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:verify"[\s\S]*?\\"verdict\\": \{\\n\s+(?:\\"coerced\\": true,\\n\s+)?\\"diff_sha\\": \\"[0-9a-f]{64}\\"[\s\S]*?\\"tool_use_id\\": \\"\1\\"'
+    target: trace
+  - name: run-ended
+    type: regex
+    pattern: 'Run ended for session [0-9a-f-]+\.'
+    target: trace
+  - name: verdict-line
+    type: regex
+    pattern: 'VERDICT: (?:PASS|FAIL)\s*$'
+    target: last_message
