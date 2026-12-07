@@ -88,6 +88,51 @@ Measured at `e7d026a` with `--runs 3 --ablation with-without --max-cost-usd 8` (
 
 From P1: a pattern whose value is a second look (a verifier, a review) found implicit-robustness defects, but every grader checked only enumerated rules, so its effect could not show in the score. Hypothesis: quality cases for P2 and P7 must include **implicit-robustness graders**, for behaviour the task implies without enumerating it (for example, existing input formats keep working, and no input crashes), with their criteria and inputs written and committed before calibration, each with ref/bug probes like the rule graders. It is tested by whether those graders separate the arms; a grader added after a WITH arm has been seen does not count.
 
+## Pause 2026-12-07: status and open decisions
+
+v1 is paused at a stable point. Nothing below is decided unless it says so.
+
+### Done
+- **Phase 0** (`v1-plan.md`):
+  - v1 = A + C (ADR-0010 amendment, SCOPE.md);
+  - ADR-0009 pins models in `eval.sh` and allows slash prompts in quality cases;
+  - the Q2 probe: slash commands are viable for measuring, but P2 did not launch lanes on a toy task;
+  - a hook test for a typed `/build-verify` after an escalation.
+- **P1, condition 3 closed by Ceiling exit, "no measured gain"** (*P1 result* above; ADR-0010, *Status on 2026-12-07: condition 3 for Pattern 1*):
+  - WITH 1.00 ± 0 vs W/OUT 1.00 ± 0 on 11 graders, so Δ = 0, below the threshold 1/11;
+  - pattern followed in 3/3 runs;
+  - agent cost per satisfied rule USD 0.062 vs 0.008 (7.4×).
+  - Caveat: the verifier's verdicts are the lead's self-report, as for P7.
+  - Key commits:
+    - `7fb7a8b`: pre-registered rules and the Δ amendment;
+    - `9910e42`: case and probes;
+    - `615c1cc`: hardening;
+    - `e7d026a`: freeze;
+    - `f84a40c`: result.
+
+### Open decision: condition 3 for P2, P7 and P3–P5
+- **Option A.** Amend condition 3 on external evidence plus P1. The external evidence is TeamBench (arXiv 2605.07073): strong models working alone do not gain from coordinating. Cited by Fernando; read the paper and quote its numbers before any amendment relies on it (CLAUDE.md rule 10).
+- **Option B.** Measure, using the pre-registered implicit-robustness hypothesis (above).
+- **Option C.** A public benchmark (TeamBench or SWE-bench). Does not fit the budget.
+- Not decided.
+
+### Priorities chosen for the restart (budget at most USD 20)
+1. The two `run_ctl` issues (`docs/issues-draft/`) and the P7 caveat (self-reported verdicts).
+2. Lower the 7.4× cost, with the frozen `quality-p1-reply-ranges` as the regression bench (at fixed models and version).
+3. Guidance on when to use each pattern, for agents: skill descriptions, condition 4.
+4. Real dogfooding.
+5. Publishing in Fernando's own marketplace.
+
+### Operational state at the pause
+- `.eval-budget`: USD 10.53.
+- `CAP_MAX`: 8 in `scripts/eval.sh` (`498b973`, raised for the P1 measurement).
+- Branch `v1-next`: 10 commits ahead of `origin/v1-next`, not pushed; PR body in `plugin/evals/results/pr-v1-next-p1.md` (gitignored).
+- Issues: two drafts in `docs/issues-draft/`, not yet opened on GitHub.
+- Claude Code 2.1.339 at the last measurement.
+
+### First step on restart
+Decide condition 3 for the remaining patterns (A, B or C above), before any eval spend.
+
 ## Not blocking v1 (SCOPE B, C, D)
 
 Governance (REGISTRY, CHANGELOG, FEEDBACK, fleet skill), usage metrics, dogfooding in arxiv-digest; LICENSE, icon, README, marketplace; fixture regeneration docs, `/bug` for the auto-mode block, the thin M3 review, `excludedCommands`. Scope decision ~~still open: v1 = A + C (+ D6) or A + B + C~~ taken on 2026-12-07: v1 = A + C, governance and dogfooding in v1.1, D6 a v1.1 fix unless the P2 probe shows it matters (`v1-plan.md`, ADR-0010 amendment).
