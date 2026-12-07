@@ -8,9 +8,11 @@
 #   - a branch budget in .eval-budget (gitignored; first line = USD left; Fernando writes it),
 #     with room for the cap plus one cap of overshoot, because --max-cost-usd is checked only
 #     before each run starts and runs already started finish past it.
-#   - a committed plugin/: no uncommitted or untracked files under plugin/, because this script runs
-#     outside Claude Code's sandbox (sandbox.excludedCommands) and the eval executes scaffolds and hooks
-#     as the user. Whatever runs unsandboxed is in a commit first.
+#   - a committed repo: no uncommitted or untracked files anywhere (ignored files aside), and the eval
+#     target (first argument) resolving inside plugin/evals/. This script runs outside Claude Code's
+#     sandbox (sandbox.excludedCommands), and the eval executes scaffolds and hooks as the user;
+#     ADR-0008's spike showed an excluded command can reopen every path. Whatever runs unsandboxed is
+#     in a commit first, under plugin/evals/.
 # After the run: subtracts costUsd from the new aggregate-result.json (the whole cap if it cannot
 # find it), and logs the run to .eval-budget.log.
 #
@@ -50,8 +52,17 @@ num "$left" || die "$LEDGER first line is not a number"
 python3 -I -c 'import sys; sys.exit(not float(sys.argv[2]) >= 2 * float(sys.argv[1]))' "$cap" "$left" \
   || die "budget left (USD $left) must cover the cap twice (USD $cap + overshoot margin)"
 
-dirty=$(git status --porcelain --untracked-files=all -- plugin/)
-[[ -z $dirty ]] || die "plugin/ has uncommitted changes; evals run only on committed code:
+target=${1:-}
+[[ -n $target && $target != -* ]] || die "the first argument must be the eval target under plugin/evals/"
+python3 -I -c '
+import os, sys
+root = os.path.realpath("plugin/evals")
+t = os.path.realpath(sys.argv[1])
+sys.exit(not (os.path.isdir(t) and (t == root or t.startswith(root + os.sep))))
+' "$target" || die "eval target must be a directory inside plugin/evals/ (got: $target)"
+
+dirty=$(git status --porcelain --untracked-files=all)
+[[ -z $dirty ]] || die "the repo has uncommitted changes; evals run only on committed code:
 $dirty"
 
 [[ " $* " == *" --no-publish "* ]] || set -- "$@" --no-publish
