@@ -8,7 +8,7 @@ description: >
   (scripts/tests/p1_grader_checks.mjs checks it).
 tags: [probe]
 runs: 1
-plugins: ["../empty-plugin"]
+plugins: ["empty-plugin"]
 context:
   scaffold_script: scaffold.sh
 execution:
