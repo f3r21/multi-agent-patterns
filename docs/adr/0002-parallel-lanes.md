@@ -29,7 +29,52 @@ Two carriers with the same ownership rules. Both are entered through the `parall
   - Per lane: a lane that changed nothing is `unchanged`; a commit that does not descend from `base_sha` (the lane rewrote its history) is `invalid`; a lane with any file outside its scope is **rejected whole** and not applied. Accepted lanes are applied with `git apply`, which is atomic per lane; a lane that does not apply is recorded as a conflict and its patch is saved. Each lane's `summary` from the workflow result is kept for the lead, and decides nothing.
   - The hook removes exactly the worktrees it created, whatever the outcome (CLAUDE.md rule 7). If the notification never arrives (the launch was denied after the hook ran, or the session ended), the next launch in the run, `run_ctl end` and `SessionEnd` remove the worktrees still listed in `pending_lanes`.
 - **Applied lanes are not verified lanes.** Applying lanes changes the diff hash, so any earlier PASS is stale. An `[IMPL]` task still needs a fresh Pattern 1 PASS (ADR-0001) for the combined diff. The skill and the hook's message both say so.
-- All gates are no-ops outside an active run (ADR-0008).
+- The ownership gates (scope registration, the Edit/Write gate, the Bash backstop) are no-ops outside an active run (ADR-0008).
+
+> **Amendment (2026-12-07).** This line used to say "All gates are no-ops outside an active run". Since ADR-0011 that is no longer true for two gates. `.team/` is protected in every session, because outside a run it holds what the user's prompt named. A `lanes` launch outside a run is refused unless the user's latest prompt names the pattern (confirmation gate). The ownership gates are unchanged.
+
+## Guarantees
+Each guarantee with the test that exercises it in the positive and in the negative (ADR-0010). Test files are in `plugin/hooks/tests/`. Team-mode tests use synthetic payloads in the real format; workflow tests use real git worktrees in a temporary repo, and `test_lanes_workflow.py` runs `lanes.js` under Node with a stubbed `agent()`.
+
+**Team mode.**
+
+| # | Guarantee | Positive | Negative |
+|---|---|---|---|
+| L1 | Ownership is registered by the hook from the spawn's `<lane_scope>` | `test_lanes.py`, `TeamOwnershipTest::test_spawn_registers_the_lane_scope`, `::test_respawn_of_the_same_lane_replaces_its_scope` | `::test_invalid_scope_is_rejected`, `::test_spawn_without_lane_scope_registers_nothing` |
+| L2 | Overlapping scopes are rejected before the teammate starts | `::test_overlapping_scope_is_rejected_and_disjoint_one_registered` (the disjoint scope) | Same test (the overlapping scope exits 2) |
+| L3 | A lane edits only inside its scope with Edit, Write, MultiEdit or NotebookEdit; the lead and teammates without a lane are not restricted | `::test_edit_gate_follows_ownership` (in scope, the lead, a non-lane teammate), `::test_multiedit_and_notebookedit_follow_ownership` (in scope); `test_control_files.py::EditWriteTest::test_teammate_without_a_registered_lane_is_not_restricted` | `::test_edit_gate_follows_ownership`, `::test_multiedit_and_notebookedit_follow_ownership` (out of scope exits 2) |
+| L4 | A task completes only if every changed file belongs to some lane, whatever tool changed it | `::test_backstop_rejects_changed_files_outside_every_lane` (an owned file and a `.pyc` pass), `::test_backstop_is_off_without_lanes` | Same test: `stray.py` exits 2 |
+| L5 | The ownership gates are off outside a run | `::test_no_run_no_ownership_gate` | L2 and L3 inside a run |
+| L6 | A lane spawn carries the Pattern 6 blocks | `test_handoff.py`, `AgentSpawnTest::test_teammate_spawn_with_blocks_accepted` | `::test_named_teammate_spawn_without_blocks_rejected` |
+
+**Workflow fallback (`lanes`).**
+
+| # | Guarantee | Positive | Negative |
+|---|---|---|---|
+| L7 | A launch needs unique path-safe names, a task per lane, valid disjoint scopes, `base_sha` = HEAD (full sha) and a clean main tree | `test_lanes.py`, `LanesWorkflowTest::test_valid_launch_creates_worktrees_at_base_and_records_them` | `::test_launch_refused_on_overlap_bad_base_dirty_tree_or_bad_names`, `::test_a_lane_without_a_task_is_refused` |
+| L8 | The hook creates the worktrees at `base_sha`, all or nothing | `::test_valid_launch_creates_worktrees_at_base_and_records_them`; `test_trigger_gate.py::LanesGateTest::test_confirmed_launch_creates_them` | `::test_existing_lane_path_blocks_the_launch`; `LanesGateTest::test_unconfirmed_launch_creates_no_worktree` |
+| L9 | Only this launch's notification, with status `completed`, applies anything | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed` | `::test_notification_for_another_launch_is_ignored`, `::test_failed_workflow_applies_nothing_and_still_cleans_up` |
+| L10 | Scope is checked per lane from git; a lane with any file outside its scope is rejected whole | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed` (`lane-a`) | Same test (`lane-b` rejected, `outside` lists the file) |
+| L11 | Generated artifacts are left out of the commit, the scope check and the patch | `::test_generated_artifacts_do_not_reject_a_lane_and_are_not_applied` | L10: a real file outside the scope still rejects the lane |
+| L12 | A lane that writes `.team/`, `.claude/` or the root `COORDINATOR.md` in its worktree is `invalid`, with the paths named | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed` (clean lane applied) | `::test_control_paths_written_in_a_worktree_reject_the_lane_and_are_named`, `::test_a_lane_that_writes_coordinator_in_its_worktree_is_invalid` |
+| L13 | A commit by the agent is fine; a rewritten history is `invalid` | `::test_agent_commits_are_fine_but_history_rewrites_are_rejected` (`lane-a` applied) | Same test (`lane-b` invalid) |
+| L14 | What is applied comes from git, never from the agent's summary | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed` (a lane that changed files is applied) | `::test_lane_that_changed_nothing_is_unchanged` (its summary "did slugify" still gives `unchanged`) |
+| L15 | If the main tree changed or HEAD moved during the run, nothing is applied and the patches are kept | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed` | `::test_main_tree_modified_during_run_applies_nothing_and_keeps_patches`, `::test_head_moved_during_run_applies_nothing` |
+| L16 | `git apply` is atomic per lane; a conflict is recorded and its patch kept | Same positive as L15 | `::test_conflicting_lane_is_not_applied_and_its_patch_is_kept` |
+| L17 | The hook removes exactly the worktrees it created, on every path | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed`, `::test_unreported_launch_is_cleaned_by_the_next_launch_run_ctl_end_and_session_end` | `::test_other_worktrees_are_left_alone` |
+| L18 | Applied lanes make an earlier PASS stale | `::test_in_scope_lane_applied_out_of_scope_lane_rejected_and_worktrees_removed` (the message names `verify`) | `::test_applied_lanes_make_an_earlier_pass_stale` |
+| L19 | `lanes.js` runs one agent per lane in the hook's worktree, with the task, decisions and scope verbatim | `test_lanes_workflow.py`, `LanesWorkflowTest::test_one_agent_per_lane_in_the_hook_worktree_with_verbatim_task_and_scope`, `::test_worktree_path_matches_the_hook`, `::test_long_summary_is_clipped` | `::test_refusals` |
+| L20 | `lanes` runs only when launched by name | L8 positive | `test_workflow_entry.py::WorkflowEntryTest::test_a_script_path_copy_of_any_plugin_workflow_is_refused` (`lanes` subtest) |
+
+End to end: `lanes-mechanics` (ADR-0009). Its graders are positive only: `workflow-launched` and `run-opened` (L7, L8, L20), `result-arrived` bound to the launch's `tool_use_id` (L9), `tests-pass-in-tool-output` (both lanes applied: L10, L16), `worktrees-removed` (L17). Team mode is covered by the layer (c) checklist (`docs/research/m2-lanes-interactive.md`).
+
+**Not guaranteed.**
+- **Attribution of Bash writes in team mode.** A Bash write by lane A into lane B's file passes the Edit/Write gate and the backstop (see *Consequences*). Off-scope Bash writes are caught only at `TaskCompleted`.
+- **Lanes writing into each other's worktrees** in the workflow fallback. A lane can reach another lane's worktree by absolute path; only writes into the main tree are detected (L15).
+- **No git writes by lane agents.** The `lanes.js` prompt asks for it; code detects history rewrites (L13) and allows commits.
+- **Lane agents have no tool restriction** (no `agentType`): enforcement is the git-level check at merge time.
+- **The lead does not implement, and a docs lane runs last.** Skill text only.
+- **A precise overlap check.** It is conservative: two globs whose literal prefixes nest are rejected even when disjoint.
 
 ## MAST failure modes addressed
 - FM-1.2 Disobey role specification: a lane cannot edit outside its role's files.
