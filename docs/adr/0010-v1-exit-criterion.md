@@ -31,6 +31,8 @@ A pattern **passes v1** when it meets all four conditions below.
    - **(a) Measured gain.** A quality case is calibrated on the W/OUT arm only, frozen, and measured with `runs ≥ 3`. Its Δ must exceed the spread of the W/OUT arm (ADR-0009, *Pass criterion per pattern*).
    - **(b) Ceiling exit.** The baseline sits at the capability ceiling after **one round of hardening**, the same rule as ADR-0009, *Ceiling exit*. The pattern then reports the secondary axes from the same runs: false positives, run-to-run consistency and USD per unit of result. Its ADR states that the pattern's value is its guarantees and its measured cost, **not** quality.
 
+   > **Amendment (2026-12-07).** The gain in (a) now needs Δ > max(sd_W/OUT, 1/n_scoring), and runs are not raised after a tie (ADR-0009, *Pass criterion per pattern*, amendment of 2026-12-07). Calibration may use an empty plugin, with both arms as baseline samples (ADR-0009, *Calibrate → freeze → measure*, amendment of the same date).
+
    Either way, a measured Δ ≤ 0 is reported as it is. A case is never re-calibrated after a WITH arm has been seen.
 4. **Trigger.** If the pattern depends on the model discovering it on its own, the discovery finding is recorded (as ADR-0009 did for Pattern 5). The quality measurement then waits for the explicit trigger of M4 (the recommender skill and confirmation gate, ADR-0011) and does not block v1. The pattern still has to meet conditions 1 and 2.
 

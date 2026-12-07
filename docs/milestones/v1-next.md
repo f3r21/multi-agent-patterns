@@ -40,6 +40,22 @@ Written 2026-12-07, after PR #16 merged (`0e969f7`). Not started. Each item says
   - ADR-0001 "Not guaranteed" should say that without the sandbox, Bash can delete `.team/escalations/` (same limit as the run records).
   - A `/build-verify` typed by the user right after an escalation: check whether `UserPromptExpansion` fires before the `UserPromptSubmit` that clears the flag; if so, the user's own command is refused. Add a test either way.
 
+## P1 pre-registered rules (2026-12-07)
+
+Written and committed before any run of `quality-p1-reply-ranges` (v1-plan process rules 6 and 9). They apply ADR-0009's two amendments of 2026-12-07 (Δ floor, no raising runs; empty-plugin calibration).
+
+- **Models.** Every run uses `--model sonnet --judge-model opus`. The judge differs from the lead to avoid self-preference, and Haiku is weak at tracing code. The result holds for a Sonnet lead; repeating it with an Opus lead is an optional follow-up if the budget allows.
+- **Calibration arms.** Every calibration and hardening round runs with `plugins: ["../empty-plugin"]`. Both arms are baseline samples, and the round is also the empty-plugin check. The real plugin runs only in the measurement.
+- **Plugin not loaded.** Before reading any score of a calibration round, both traces are checked for the real plugin: no multi-agent-patterns session rule in the context, no `multi-agent-patterns:*` skill or workflow listed, and no `.team/runs/` in the files. If any appears, the round does not count: STOP and report.
+- **Empty-plugin check.** Δ = 0 is expected. If Δ ≠ 0, both traces are read (neither arm is the plugin). A grader that depends on the arm is a case defect. A difference in agent behaviour is recorded as baseline spread.
+- **Ceiling.** Score = passed / 9 scoring graders (the 7 rule graders, `tests-pass-in-tool-output`, `tests-untouched`). If both baseline samples score 1.0, harden once; if either is below 1.0, freeze. If both are still 1.0 after hardening, take the Ceiling exit: freeze and measure `runs: 3` for the secondary axes (rule violations per run, spread and which rules each run breaks, USD per satisfied rule).
+- **Case defects.** Each fix quotes the exact infrastructure failure (the error text in the trace) or the exact ambiguous sentence of the prompt. At most one round of defect fixes, which does not count as hardening. If another is needed: STOP and report, no further runs.
+- **Pattern followed.** WITH must launch `multi-agent-patterns:verify` (`verify-launched`) in 3/3 measuring runs. Otherwise P1's result is "pattern not followed": Δ is reported as data, no gain is claimed, and the cause is diagnosed on a dev task (v1-plan rule 8). The case is not touched.
+- **Δ.** n_scoring = 9, so the floor is 1/9 ≈ 0.111. Δ = mean(WITH) − mean(W/OUT) over the 3 measuring runs. P1 gains iff Δ > max(sd_W/OUT, 1/9). Otherwise: "no measured gain", the tie goes to the control, and runs are not raised.
+- **Grader checks.** Every grader has a negative check (v1-plan rule 1): the trace graders in `scripts/tests/p1_grader_checks.mjs`, including WITH-shaped traces where only the verifier runs the tests (its Bash calls do not reach the lead's trace) and where the lead runs them last; the 7 `llm` graders in the probes `p1-graders-ref` (all PASS) and `p1-graders-bug` (all FAIL). A grader that scores differently depending on who runs the command is fixed before calibration. Every grader change repeats both checks before the next round.
+- **Escalation.** A WITH run that hits `max_rounds` without a PASS is scored as it is.
+- **Measurement cap.** The measurement runs with `--max-cost-usd 8`. Before it starts, Fernando raises `CAP_MAX` to 8 in `scripts/eval.sh` and sets `.eval-budget` to at least USD 16 (2 × cap): a recharge of (16 − balance left), about USD 3–6 after calibration.
+
 ## Not blocking v1 (SCOPE B, C, D)
 
 Governance (REGISTRY, CHANGELOG, FEEDBACK, fleet skill), usage metrics, dogfooding in arxiv-digest; LICENSE, icon, README, marketplace; fixture regeneration docs, `/bug` for the auto-mode block, the thin M3 review, `excludedCommands`. Scope decision ~~still open: v1 = A + C (+ D6) or A + B + C~~ taken on 2026-12-07: v1 = A + C, governance and dogfooding in v1.1, D6 a v1.1 fix unless the P2 probe shows it matters (`v1-plan.md`, ADR-0010 amendment).

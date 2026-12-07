@@ -27,10 +27,10 @@ Supersedes the scope notes in `v1-next.md` (which stays as the record of what wa
 
 ## Phase 1: P1 quality (Builder + Verifier)
 Case `quality-p1-reply-ranges` from the quality plan, prompt starting with `/multi-agent-patterns:build-verify`. Q1 (tests in the sandbox) is settled in its first calibration run (stdlib `eval_tests/` as the quality plan recommends).
-- Calibrate: W/OUT `--runs 1`, read W/OUT only; at most one hardening round; freeze with hash.
-- **Pre-registered:** if WITH does not launch `multi-agent-patterns:verify` in the measuring runs, P1's quality result is "pattern not followed", reported as such, and the cause is diagnosed on a dev task (rule 8).
+- Calibrate: `--runs 1` with the empty plugin, so both arms are baseline samples and the round is the empty-plugin check; at most one hardening round; freeze with hash.
+- **Pre-registered:** if WITH does not launch `multi-agent-patterns:verify` in the measuring runs, P1's quality result is "pattern not followed", reported as such, and the cause is diagnosed on a dev task (rule 8). The full rule set is in `v1-next.md`, *P1 pre-registered rules*.
 - Measure `runs: 3` after Fernando approves the cost.
-- Estimate: calibration ~USD 0.5–1, measurement ~USD 3–4.
+- Estimate (lead Sonnet, judge Opus): grader probes ~USD 0.6–0.8; calibration ~USD 0.9–1.3 per round; up to the freeze ~USD 1.5–4.2; measurement ~USD 3.2–4.9 with a cap of 8; total ~USD 4.7–9.1.
 
 ## Phase 2: P2 quality (Parallel Lanes)
 1. **Viability probe first** (closes the Q2 follow-up): the slash prompt on a P2-size task (two services, several rules), WITH only, `--runs 1`, ~USD 1–2. Pre-registered: lanes launched → continue; not launched → the skill's single-agent check (or its text) blocks P2; fix it on a dev task, then probe again. D6 (the session rule) stays a v1.1 discovery fix unless the probe shows it matters.

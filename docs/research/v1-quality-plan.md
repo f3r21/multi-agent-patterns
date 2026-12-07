@@ -14,6 +14,8 @@ From ADR-0009, *Calibrate → freeze → measure*, and ADR-0010, condition 3:
    - USD per satisfied rule.
 5. **Never re-calibrate after a WITH arm has been seen.** A Δ ≤ 0 is reported as it is.
 
+> **Amendment (2026-12-07).** Step 1 may run with an empty plugin (`plugins: ["../empty-plugin"]` in `case.yaml`): both arms are baseline samples, and the round is also the empty-plugin check below. Step 3's gain needs Δ > max(sd_W/OUT, 1/n_scoring), and runs are not raised after a tie. Both from ADR-0009's amendments of this date; P1 applies them in `docs/milestones/v1-next.md`, *P1 pre-registered rules*.
+
 Other rules:
 - Every grader change is checked once with an empty plugin, which must give Δ = 0.
 - One grader per rule, and every rule is an explicit sentence of the request.
