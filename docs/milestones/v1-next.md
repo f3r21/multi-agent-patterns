@@ -8,6 +8,7 @@ Written 2026-12-07, after PR #16 merged (`0e969f7`). Not started. Each item says
   - Proposal: a condition of ADR-0010 is closed only on `runs: 3`. Re-run `verify-mechanics` at `--runs 3` on its frozen commit (about USD 0.75), then the other three as they are touched.
 - **Models are not pinned.** ADR-0009 says model and effort are pinned in `execution`, but no `case.yaml` sets a model. Scores move when the harness default moves.
   - Proposal: pin `--model` and `--judge-model` on every run (enforced by `scripts/eval.sh`), or pin them in each case's `execution`, and amend ADR-0009 to say which.
+- **P7 verdicts are self-reported.** ADR-0010 closes P7 condition 1 with a caveat: the PASS and APPROVE come from the lead's reply, not from the run record. This can be closed without a plugin change: super-team is not ephemeral, so the lead has `run_ctl status`. The `super-team-mechanics` prompt asks for it at the end, and the graders read the verify and review records in the trace, as `verify-mechanics` does. The caveat stays until then.
 
 ## Automation (levels agreed on 2026-12-07)
 
@@ -16,6 +17,8 @@ Written 2026-12-07, after PR #16 merged (`0e969f7`). Not started. Each item says
   - allow `Bash(scripts/eval.sh *)`;
   - keep deny `Bash(claude plugin eval*)`;
   - deny `Edit(scripts/eval.sh)` and `Edit(.eval-budget*)` (Edit rules cover all file-editing tools).
+- **`scripts/eval.sh` requires a clean repo and a target inside `plugin/evals/`** (`b838aee`): no uncommitted or untracked files anywhere, not only under `plugin/`. The script runs outside the sandbox (`excludedCommands`), and ADR-0008's spike showed that an excluded command can reopen every path, so whatever runs unsandboxed is committed first, under `plugin/evals/`.
+- **Working rule: edits under `plugin/` are made in manual mode.** In auto mode the classifier gives no verdict for Edit under `plugin/` and the edit fails (2026-12-07, every attempt); in manual mode the same Edit works under the `Edit(plugin/**)` permission.
 - **Dogfooding as a detector, not a judge.** Run the plugin's own review (P5) on each branch before the PR. Same-family judges can favour their own output, so it does not replace Fernando's gates: budget, freeze, merge. Prefer deterministic graders; when a judge is needed, use a different `--judge-model`.
 
 ## Open from v1-gaps
