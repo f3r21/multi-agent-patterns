@@ -125,7 +125,7 @@ v1 is paused at a stable point. Nothing below is decided unless it says so.
 
 ### Operational state at the pause
 - `.eval-budget`: USD 10.53.
-- `CAP_MAX`: 8 in `scripts/eval.sh` (`498b973`, raised for the P1 measurement).
+- `CAP_MAX`: 5 in `scripts/eval.sh`, restored after the P1 measurement (`e91e4c5`; it was raised to 8 in `498b973`). Measuring with a cap of 8 again needs `CAP_MAX` raised again and `.eval-budget` ≥ 16.
 - Branch `v1-next`: 10 commits ahead of `origin/v1-next`, not pushed; PR body in `plugin/evals/results/pr-v1-next-p1.md` (gitignored).
 - Issues: two drafts in `docs/issues-draft/`, not yet opened on GitHub.
 - Claude Code 2.1.339 at the last measurement.
