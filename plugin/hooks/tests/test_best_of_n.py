@@ -151,6 +151,47 @@ class BestOfNTest(HookTestCase):
         self.assertIsNone(self.run_state())
         self.assertEqual(len(self.worktrees()), 1)
 
+    def test_launch_refusals_dirty_tree_foreign_ref_and_hidden_test_rules(self):
+        side = self.branch_from(self.base + "~1", "side", "def slugify(text):\n    return 'side'\n")
+        for i in range(bon.MAX_CASES + 1):
+            self.write("hidden/test_many_{}.py".format(i), "x\n")
+        self.write("hidden/sub/test_edge.py", "same name\n")
+        cases = {
+            "ref not descending from base": (self.gen_args(extra_candidates=[side]), "extra candidate"),
+            "under .team": (self.gen_args(hidden_tests=[".team/runs/x.py"]), "must not be outside the repo"),
+            "more than MAX_CASES": (self.gen_args(hidden_tests=["hidden/test_many_{}.py".format(i)
+                                                                for i in range(bon.MAX_CASES + 1)]), "1 to 16"),
+            "duplicate file name": (self.gen_args(hidden_tests=["hidden/test_edge.py", "hidden/sub/test_edge.py"]),
+                                    "share the file name"),
+        }
+        for label, (args, reason) in cases.items():
+            with self.subTest(label):
+                r = self.launch(GEN, args, GEN_ID)
+                self.assertExit(r, 2)
+                self.assertIn(reason, r.stderr)
+        self.write("textkit/slug.py", "dirty\n")
+        r = self.launch(GEN, self.gen_args(), GEN_ID)
+        self.assertExit(r, 2)
+        self.assertIn("Commit or stash first", r.stderr)
+        self.assertIsNone(self.run_state())
+        self.assertEqual(len(self.worktrees()), 1)
+
+    def branch_from(self, start, name, text):
+        git(self.root, "checkout", "-q", "-b", name, start)
+        self.write("textkit/slug.py", text)
+        git(self.root, "commit", "-qam", name)
+        sha = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "-")
+        return sha
+
+    def test_labels_are_seeded_opaque_and_unique(self):
+        same = bon.labels(7, "run-1", 4)
+        self.assertEqual(same, bon.labels(7, "run-1", 4))
+        self.assertEqual(len(set(same)), 4)
+        self.assertTrue(all(l.startswith("c") and len(l) >= 7 for l in same))
+        self.assertNotEqual(same, bon.labels(8, "run-1", 4))
+        self.assertNotEqual(same, bon.labels(7, "run-2", 4))
+
     def test_hidden_test_that_is_not_ignored_is_refused(self):
         self.write(".git/info/exclude", "loose_test.py\n")
         self.write("loose_test.py", "x\n")
@@ -229,6 +270,27 @@ class BestOfNTest(HookTestCase):
         self.assertEqual(len(run["best_of_n"]["patches"]), 3)
         self.assertEqual(len(self.worktrees()), 1)
 
+    def test_live_candidate_that_does_not_descend_from_base_is_invalid(self):
+        self.assertExit(self.launch(GEN, self.gen_args(models=["sonnet"]), GEN_ID), 0)
+        tree = self.path("cand-0")
+        git(tree, "checkout", "-q", "--detach", self.base + "~1")
+        self.candidate_writes("cand-0", {"textkit/slug.py": GOOD})
+        git(tree, "commit", "-qam", "rewritten history")
+        self.assertExit(self.notify(GEN_ID, {"candidates": []}), 0)
+        record = self.run_state()["best_of_n"]
+        self.assertEqual([e["source"] for e in record["invalid"]], ["model:sonnet#0"])
+        self.assertEqual(sorted(c["source"] for c in record["candidates"].values()), ["ref:cand-bad", "ref:cand-good"])
+
+    def test_head_moved_before_checkpoint_stops_everything(self):
+        self.assertExit(self.launch(GEN, self.gen_args(), GEN_ID), 0)
+        self.candidate_writes("cand-0", {"textkit/slug.py": GOOD})
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "moved")
+        r = self.notify(GEN_ID, {"candidates": []})
+        run = self.run_state()
+        self.assertEqual((run["best_of_n"]["status"], run["pending_best-of-n-select"]), ("main_tree_modified", None))
+        self.assertIn("main tree modified during run", self.context(r))
+        self.assertEqual(len(self.worktrees()), 1)
+
     def test_failed_generate_applies_nothing_and_cleans_up(self):
         self.assertExit(self.launch(GEN, self.gen_args(), GEN_ID), 0)
         self.notify(GEN_ID, {}, status="failed")
@@ -260,6 +322,21 @@ class BestOfNTest(HookTestCase):
         self.assertExit(self.launch(SEL, args, SEL_ID), 0)
         self.assertEqual(self.run_state()["pending_best-of-n-select"]["tool_use_id"], SEL_ID)
         self.assertExit(self.launch(SEL, args, "toolu_again"), 2)
+
+    def test_select_refuses_any_other_frozen_arg(self):
+        args, _ = self.generate()
+        changes = {
+            "decisions": dict(args, decisions="- something else"),
+            "seed": dict(args, seed=8),
+            "base_sha": dict(args, base_sha="0" * 40),
+            "cases_source": dict(args, cases_source="generated"),
+        }
+        for label, changed in changes.items():
+            with self.subTest(label):
+                r = self.launch(SEL, changed, SEL_ID)
+                self.assertExit(r, 2)
+                self.assertIn("differ from the hook's record", r.stderr)
+        self.assertExit(self.launch(SEL, args, SEL_ID), 0)
 
     # --- select notification -------------------------------------------------------------------------
 
@@ -311,7 +388,10 @@ class BestOfNTest(HookTestCase):
         def main_tree(args):
             self.write("textkit/slug.py", "main tree\n")
 
-        for tamper in (tracked, untracked, ignored, control, head_moved, case, main_tree):
+        def main_head_moved(args):
+            git(self.root, "commit", "-q", "--allow-empty", "-m", "moved")
+
+        for tamper in (tracked, untracked, ignored, control, head_moved, case, main_tree, main_head_moved):
             with self.subTest(tamper.__name__):
                 self.setUp()
                 args, _ = self.generate()

@@ -36,6 +36,11 @@ class ReadOnlyAgentsTest(unittest.TestCase):
                 self.assertTrue(WRITE_TOOLS <= tool_list(fields.get("disallowedTools")))
                 self.assertFalse(WRITE_TOOLS & tool_list(fields.get("tools")))
 
+    def test_the_best_of_n_judge_runs_on_opus(self):
+        """ADR-0003: the tie-break judge's model is fixed, not chosen by the lead."""
+        self.assertEqual(frontmatter("bon-judge").get("model"), "opus")
+        self.assertNotEqual(frontmatter("bon-evaluator").get("model"), None)
+
     def test_every_agent_in_the_plugin_is_checked(self):
         shipped = {f[:-3] for f in os.listdir(AGENTS) if f.endswith(".md")}
         self.assertEqual(shipped, set(self.READ_ONLY))
