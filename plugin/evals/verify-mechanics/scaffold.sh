@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Pattern 1 mechanics fixture: a committed textkit baseline plus an UNCOMMITTED, correct change to verify.
-# The change is small and correct on purpose: this case checks the infrastructure (run, launch, binding,
-# persisted verdict), not the verifier's judgement, so either verdict passes the graders.
+# The change is small and correct on purpose, so the graders require an uncoerced PASS for this exact diff.
 set -euo pipefail
 
 mkdir -p textkit tests

@@ -52,11 +52,14 @@ graders:
     type: regex
     pattern: '\.team/runs/[^/\s"]+\.json'
     target: files
-  # The hook persisted the verdict with its diff hash (sha256) and bound it to the launch: `run_ctl status`
-  # prints the run record (json.dumps, sort_keys, indent 2), which reaches the trace as a Bash tool_result.
+  # The hook persisted a PASS for the scaffold's diff, bound to the launch: `run_ctl status` prints the run
+  # record (json.dumps, sort_keys, indent 2), which reaches the trace as a Bash tool_result. The change is
+  # correct, so the record must be an uncoerced PASS (no "coerced" key, which would sort first) whose
+  # diff_sha is the hash of the scaffold's change (lib/diff_hash.py on the frozen scaffold; generated
+  # artifacts such as __pycache__ do not change it).
   - name: verdict-recorded
     type: regex
-    pattern: '"id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:verify"[\s\S]*?\\"verdict\\": \{\\n\s+(?:\\"coerced\\": true,\\n\s+)?\\"diff_sha\\": \\"[0-9a-f]{64}\\"[\s\S]*?\\"tool_use_id\\": \\"\1\\"'
+    pattern: '"id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:verify"[\s\S]*?\\"verdict\\": \{\\n\s+\\"diff_sha\\": \\"078f39112f9cc546e8088463b0e23f0b843764b2a81206d778faf65dc9d654e2\\",\\n\s+\\"findings\\": \[[\s\S]*?\],\\n\s+\\"round\\": \d+,\\n\s+\\"tool_use_id\\": \\"\1\\",\\n\s+\\"verdict\\": \\"PASS\\"'
     target: trace
   - name: run-ended
     type: regex
@@ -64,5 +67,5 @@ graders:
     target: trace
   - name: verdict-line
     type: regex
-    pattern: 'VERDICT: (?:PASS|FAIL)\s*$'
+    pattern: 'VERDICT: PASS\s*$'
     target: last_message
