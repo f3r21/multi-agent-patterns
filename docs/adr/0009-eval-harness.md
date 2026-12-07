@@ -153,6 +153,11 @@ The `llm` rubric per pattern lists the FM-x.y modes from that pattern's ADR (MAS
     - The two ad hoc runs cost USD 0.76 and 0.61. Sonnet reviewers cost about 0.185 each run, and the lead's cache reads were 341k–358k tokens against about 165k. The WITH run that reviewed alone cost 0.279, against a W/OUT mean of 0.278.
   - `eval_axes.py` now reports `runs_using_plugin_agents` (an `Agent` call with `subagent_type` `multi-agent-patterns:*`, read from the kept trace), so ad hoc use stays visible.
   - **Conclusion:** a generic instruction does not activate the pattern. Only naming the workflow does: `review-mechanics` launched it and the guided case did not. Measuring Pattern 5 quality is **pending an explicit trigger** (the M4 decision-tree skill, or a review skill), and is not repeated before that exists.
+- **Q2 probe `q2-slash-lanes` (2026-12-07, Claude Code 2.1.337, frozen at `e6034ea`, `--runs 1 --ablation with-without`, result `2026-12-07T17-22-08-095Z`, USD 0.12, traces `e-xVr0q3` WITH and `e-N5NivO` W/OUT).** The prompt starts with the typed command `/multi-agent-patterns:parallel-lanes`, followed by the task on the same line:
+  - **A typed plugin command expands under `claude -p`.** In WITH the `UserPromptExpansion` hook fired and opened the run, with no `Skill` tool call. The ADR-0011 gate refused nothing.
+  - **The no-plugin arm reads an unknown command as text.** W/OUT did the task and said the command was not installed. So one slash prompt can serve both arms, and Δ stays measurable.
+  - **WITH did not launch the lanes workflow.** Its first call was Bash (reading the code). Then it judged the two functions "tiny, independent one-liners" not worth lanes, did the work alone and ended the run. This is not D6: the skill was loaded, and its own "Default to a single agent" check chose one agent for a tiny task. A probe of one run on a toy task cannot tell whether that check would let lanes run on a P2-sized task.
+  - `tests-intact` failed in both arms because each ran the file writes, the tests and `git diff` as one Bash call, so the output was not empty. Neither arm edited `tests/`.
 
 ## Consequences
 - Team mode has no automatic baseline comparison; its quality claim rests on layer (c) and dogfooding.

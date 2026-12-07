@@ -24,6 +24,8 @@ Written 2026-12-07, after PR #16 merged (`0e969f7`). Not started. Each item says
 ## Open from v1-gaps
 
 - **Q2 + D6.** Quality prompts must name the pattern (ADR-0011 gate), which amends ADR-0009. Naming lanes in P2 hits the D6 regression (0/3 Sonnet). Check first whether invoking the skill as a slash command avoids both the gate and D6; if not, fixing D6 is a prerequisite for measuring P2.
+  - **Probe result (2026-12-07, `q2-slash-lanes`, ADR-0009 *Evidence*):** under `claude -p` the typed command expands and opens the run with no gate refusal, and the no-plugin arm treats the unknown command as text, so Δ stays measurable. But WITH did not launch `multi-agent-patterns:lanes`: it did the work alone. Under the agreed decision rule, slash is **not viable for P2** until the reason is known. D6 is not the reason, because the skill was loaded.
+  - **Separate follow-up: the skill was not followed into lanes.** The skill's own "Default to a single agent" check rejected lanes for two one-line functions. To find out: does the same slash prompt launch lanes on a task of P2 size (two services, several rules each)? If not, the check (or the skill text) is what blocks P2, not the trigger.
 - **Quality budget.** About USD 29–49 for P1, P2 and P7. Start with P1 W/OUT calibration at `--runs 1`.
 - **Review of `b992b91`:**
   - ADR-0001 "Not guaranteed" should say that without the sandbox, Bash can delete `.team/escalations/` (same limit as the run records).
