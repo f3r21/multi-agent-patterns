@@ -17,11 +17,12 @@ Supersedes the scope notes in `v1-next.md` (which stays as the record of what wa
 6. **Decision rules are written before the run and applied as written.** If a rule turns out wrong, change it before the next run, never reread a result.
 7. **Edits under `plugin/` in manual mode; eval runs only through `scripts/eval.sh`; `&&` between dependent shell steps.**
 8. **Never tune a frozen case or the plugin against a WITH arm.** A plugin fix found during quality work is diagnosed on a separate dev task, then the quality case is re-run on its frozen commit.
+9. **Pre-registered rules are committed to the repo before the run; a rule kept only in a session plan does not count.**
 
 ## Phase 0: housekeeping (no eval spend)
 1. Amend ADR-0010 (scope A + C; status `proposed` → `accepted`) and SCOPE.md §1/§8 (governance and dogfooding → v1.1).
 2. ADR-0009: models are pinned by `scripts/eval.sh` (`--model`, `--judge-model`), not in `case.yaml`; slash-prompt rule for quality cases (the W/OUT arm reads the command as text, Q2 probe).
-3. `v1-next.md`: fix stale lines (eval.sh "uncommitted on master"; the Q2 outcome is outcome 4, slash not yet viable for P2).
+3. `v1-next.md`: fix stale lines (eval.sh "uncommitted on master"; the Q2 outcome is outcome 4 of the pre-registered rule in v1-next.md, slash not yet viable for P2).
 4. Review of `b992b91`: ADR-0001 *Not guaranteed* (Bash can delete `.team/escalations/` without the sandbox); test the `UserPromptExpansion` vs `UserPromptSubmit` order for a typed `/build-verify` after an escalation.
 
 ## Phase 1: P1 quality (Builder + Verifier)
