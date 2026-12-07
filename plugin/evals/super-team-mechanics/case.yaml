@@ -10,7 +10,7 @@ description: >
   and at the root), that the tests pass, that the tests were not changed and that no worktree is left.
   The team composition is the layer (c) checklist, docs/research/m3-super-team-interactive.md.
 tags: [pattern-7, mechanics]
-runs: 1
+runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:

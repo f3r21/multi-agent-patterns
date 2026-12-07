@@ -1,0 +1,6 @@
+{
+  "name": "empty-plugin",
+  "description": "A plugin with no components. Quality cases load it during calibration, so both eval arms are baseline samples (ADR-0009, amendment of 2026-12-07).",
+  "version": "0.0.0",
+  "author": { "name": "Fernando Ramírez Arredondo" }
+}

@@ -62,7 +62,7 @@ Each guarantee with the test that exercises it in the positive and in the negati
 | V12 | Outside a run, a Workflow launch opens an ephemeral run that ends after its verdict; a typed `/verify` opens none | `test_verify.py::VerifyFlowTest::test_verify_outside_run_opens_and_closes_ephemeral_run`; `test_review.py::ReviewFlowTest::test_ephemeral_run_ends_only_after_verify_and_review_report` | `test_verify.py::VerifyFlowTest::test_typed_verify_command_does_not_open_run` |
 | V13 | `diff_base` only in a `super-team` run, as a full sha | `test_super_team.py`, `HeadScopeTest::test_a_plain_verify_run_binds_to_head`; `test_verify_workflow.py::test_the_verifier_reads_the_diff_against_head_by_default`, `::test_a_diff_base_makes_the_verifier_read_the_whole_run` | `HeadScopeTest::test_a_diff_base_outside_super_team_is_refused`; `test_verify_workflow.py::test_a_diff_base_that_is_not_a_full_sha_refuses_to_run` |
 | V14 | `verify` runs only when launched by name, so its hooks always see it | V2 positive | `test_workflow_entry.py::WorkflowEntryTest::test_a_script_path_copy_of_any_plugin_workflow_is_refused` (`verify` subtest) |
-| V15 | `max_rounds` escalates to the human: it blocks new verifications in the session until the user's next prompt (amendment above) | `test_verify.py`, `EscalationTest::test_below_the_cap_or_a_pass_sets_no_flag`, `::test_an_ephemeral_verify_run_sets_no_flag`, `::test_the_users_next_prompt_clears_the_flag`, `::test_another_session_is_not_affected` | `::test_fail_at_max_rounds_blocks_verify_and_build_verify_after_the_run_ends`, `::test_a_task_notification_does_not_clear_the_flag`, `::test_a_super_team_run_escalates_too`, `::test_an_unreadable_flag_still_blocks` |
+| V15 | `max_rounds` escalates to the human: it blocks new verifications in the session until the user's next prompt (amendment above) | `test_verify.py`, `EscalationTest::test_below_the_cap_or_a_pass_sets_no_flag`, `::test_an_ephemeral_verify_run_sets_no_flag`, `::test_the_users_next_prompt_clears_the_flag`, `::test_another_session_is_not_affected`, `::test_a_typed_build_verify_after_an_escalation_passes_in_the_observed_order` | `::test_fail_at_max_rounds_blocks_verify_and_build_verify_after_the_run_ends`, `::test_a_task_notification_does_not_clear_the_flag`, `::test_a_super_team_run_escalates_too`, `::test_an_unreadable_flag_still_blocks`, `::test_a_typed_build_verify_is_refused_if_expansion_came_first` |
 
 End to end: `verify-mechanics` (ADR-0010, condition 1), run with `--ablation none`. Its graders map to the table:
 - `skill-started` and `run-opened`: the `build-verify` skill opens a pattern run;
@@ -79,6 +79,8 @@ All of them are positive. Every negative is a hook unit test. `super-team-mechan
 - **Explicit criteria and an adversarial stance.** Prompt only (`agents/verifier.md`).
 - **A cap for a standalone `/verify`.** Each launch opens a new ephemeral run with no count, so V15 applies only inside a pattern run.
 - **Prompts that do not come from the user.** Any `UserPromptSubmit` that is not a `<task-notification>` clears the escalation. No plugin hook or workflow generates one, but prompts injected by the harness (`/loop`, scheduled tasks, possibly teammate messages in agent teams) would. Not yet checked interactively.
+- **The escalation record without the sandbox.** Bash can delete `.team/escalations/` unless the sandbox denies writes to `.team/`: the same limit as the run records (ADR-0008, OS-level deny).
+- **A typed `/build-verify` right after an escalation.** It passes only because the harness fires `UserPromptSubmit` (which clears the flag) before `UserPromptExpansion` (which checks it). That order comes from the M1 spike (`docs/research/m1-spike-results.md` Q1, interactive, v2.1.333) and was not re-checked on later versions or under `-p`. If it flipped, the user's own command would be refused once, and their next message would clear the flag. `EscalationTest` pins both orders.
 - **A forked session.** `run_ctl adopt` re-keys a run to a new session id, which carries no escalation. A fork is started by the user.
 - **Carrier 2** (a `verifier` teammate read at `SubagentStop`/`TeammateIdle`) is not implemented.
 
@@ -105,7 +107,7 @@ m1-spike (`docs/research/m1-spike-results.md`, Q3): two runs of a one-agent work
 
 ## Validation
 - In `-p` mode (and the Agent SDK) teammates are not spawned; a named subagent runs as a plain subagent. `claude plugin eval` runs in `-p`, so it covers only the workflow carrier (and the fallback without teams).
-- The teammate carrier is covered by hook unit tests with synthetic payloads (no LLM) and by an interactive tmux harness or dogfooding in M4 (ADR-0009).
+- The teammate carrier is covered by hook unit tests with synthetic payloads (no LLM) and by an interactive tmux harness or dogfooding in v1.1 (ADR-0009).
 
 ## Consequences
 - Cost: one extra fresh agent per round, plus re-verification after any edit. Token use explains ~80% of variance in multi-agent performance (SCOPE.md §3.5), so `max_rounds` stays small.

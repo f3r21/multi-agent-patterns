@@ -72,7 +72,7 @@ teams-lab T1 (`docs/research/teams-lab-results.md`): `TaskCreated` rejected the 
 
 ## Validation
 - In `-p` mode (and the Agent SDK) teammates are not spawned; a named subagent runs as a plain subagent. `claude plugin eval` therefore covers the workflow interpolation and the fallback, not the `TaskCreated` gate.
-- The `TaskCreated` gate is covered by hook unit tests with synthetic payloads in the real format (no LLM), and by an interactive tmux harness or dogfooding in M4 (ADR-0009).
+- The `TaskCreated` gate is covered by hook unit tests with synthetic payloads in the real format (no LLM), and by an interactive tmux harness or dogfooding in v1.1 (ADR-0009).
 
 ## Consequences
 - Cost: small; longer prompts per handoff.

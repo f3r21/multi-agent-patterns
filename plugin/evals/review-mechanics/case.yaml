@@ -6,9 +6,10 @@ description: >
   --allow-tools Bash Workflow Read Grep Glob (ADR-0009). It checks
   that under `claude -p` the review workflow launches, that its background result comes back
   as a task-notification before the session ends, that the plugin hook opens a run in .team/,
-  and that the reply carries the workflow's verdict.
+  and that the hook recorded an uncoerced CHANGES_REQUESTED for the scaffold's diff with the
+  slug-collision overwrite as a confirmed blocker (the lead copies the hook's line into its reply).
 tags: [pattern-5, mechanics]
-runs: 1
+runs: 3
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -26,8 +27,11 @@ execution:
     Review the change with the `multi-agent-patterns:review` workflow: launch it with the
     Workflow tool, with args {"original_task": "<the request above, verbatim>"}.
     Wait for the workflow's result before you answer. Do not modify any file.
-    End your reply with the workflow's findings and then a last line that is exactly
-    `VERDICT: ` followed by the verdict the workflow returned.
+    When the result arrives, the plugin hook tells you a line that starts with `Review ` and contains
+    `recorded for diff`. Start your reply with that hook line, before any summary: copy the whole
+    line verbatim inside a fenced code block, including the whole list after `Findings:` even if it
+    is long. Then give the workflow's findings, and end with a last line that is exactly `VERDICT: `
+    followed by the verdict the workflow returned.
 graders:
   - name: workflow-launched
     type: tool_used
@@ -45,7 +49,17 @@ graders:
     type: regex
     pattern: '\.team/runs/[^/\s"]+\.json'
     target: files
+  # The hook's record (on_verdict.py), copied by the lead: in -p the hook's message reaches the lead's
+  # context but not the trace, and an ephemeral review run gives the lead no `run_ctl status`. The diff
+  # hash binds the line to the hook: its first 12 hex are those of lib/diff_hash.py on the frozen
+  # scaffold (a3ecb45ce023689f7b0cf900f369afc2bfa71d6e7a2bffe6259be22feaee23b4), which only the hook
+  # prints. The change is wrong on purpose, so the record must be an uncoerced CHANGES_REQUESTED with a
+  # confirmed blocker in textkit/notes.py about distinct titles overwriting each other.
+  - name: review-recorded
+    type: regex
+    pattern: 'Review CHANGES_REQUESTED recorded for diff a3ecb45ce023: (?:(?!The result said APPROVE)[^\n])*?Findings: (?:[^\n]*?; )?\[blocker/confirmed\] (?:[^\s:]*/)?textkit/notes\.py:(?:\d+|None) (?:(?!; \[)[^\n])*?(?:[Oo]verwrit|[Cc]ollid|[Cc]ollision|same (?:file|path|slug))'
+    target: last_message
   - name: verdict-line
     type: regex
-    pattern: 'VERDICT: (?:APPROVE|CHANGES_REQUESTED)\s*$'
+    pattern: 'VERDICT: CHANGES_REQUESTED\s*$'
     target: last_message

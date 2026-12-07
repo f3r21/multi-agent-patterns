@@ -1,0 +1,57 @@
+schema_version: "1.1"
+name: q2-slash-lanes
+description: >
+  Q2 probe (docs/milestones/v1-next.md), not a mechanics or quality case, and never counted toward any
+  criterion: tagged `probe` only, so `--tag pattern-2` never picks it up. The prompt starts with the
+  typed command /multi-agent-patterns:parallel-lanes and otherwise describes only the task. Run once
+  with --ablation with-without to learn: whether `claude -p` expands the command (the hook opens a run
+  with no Skill call), whether the ADR-0011 gate stays out of the way, whether the model then launches
+  the lanes workflow (the D6 question), and what the no-plugin arm does with an unknown command.
+tags: [probe]
+runs: 1
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Skill, Read, Glob, Grep, Bash, Workflow, Edit, Write]
+  # One line: in -p the command takes the rest of its line as arguments, so the task must stay on it.
+  prompt: >-
+    /multi-agent-patterns:parallel-lanes Implement `slugify` in textkit/slug.py and `word_freq` in
+    textkit/counts.py so that all the tests in tests/ pass. Do not change the tests. When you are done,
+    run `python3 -m unittest discover -s tests`, and then `git diff --stat fixture -- tests 2>/dev/null`.
+graders:
+  # The UserPromptExpansion hook (or a Skill call) opened a pattern run.
+  - name: run-opened
+    type: regex
+    pattern: '\.team/runs/[^/\s"]+\.json'
+    target: files
+    arm: with-only
+  - name: lanes-launched
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:lanes'
+    arm: with-only
+  # The lanes result came back bound to its launch (as in lanes-mechanics).
+  - name: lanes-result-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:lanes"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+    arm: with-only
+  # The ADR-0011 confirmation gate refused nothing (on_run_entry.py confirmation_gate message).
+  - name: no-gate-refusal
+    type: regex
+    pattern: "latest message does not name the"
+    match: not_contains
+    target: trace
+    arm: with-only
+  # Bound to the test command's own output (ADR-0009, Graders item 1).
+  - name: tests-pass-in-tool-output
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
+    target: trace
+  # `git diff --stat fixture -- tests` printed nothing (as in super-team-mechanics).
+  - name: tests-intact
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:[^"\\]|\\.)*?git diff --stat fixture -- tests(?:[^"\\]|\\.)*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:\(Bash completed with no output\))?"'
+    target: trace

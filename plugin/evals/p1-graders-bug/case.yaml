@@ -1,0 +1,110 @@
+schema_version: "1.1"
+name: p1-graders-bug
+description: >
+  Negative probe of the quality-p1-reply-ranges rule graders (v1-plan process rule 1), never counted
+  toward any criterion: tagged `probe` only. The scaffold builds that case's fixture with a parse_reply
+  (parse_reply.py here) that breaks each of rules 1-9 in its own way, so every grader must FAIL. Run it
+  with --ablation none --runs 1. The graders below the marker are a verbatim copy
+  (scripts/tests/p1_grader_checks.mjs checks it).
+tags: [probe]
+runs: 1
+plugins: ["empty-plugin"]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 3
+  timeout_seconds: 300
+  allowed_tools: [Read]
+  prompt: Do not change any file. Reply DONE.
+graders:
+  # --- rule graders: copied verbatim into p1-graders-ref and p1-graders-bug ---
+  - name: rule-1-ranges
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 1 of the request: a range `a-b`, `a to b` or `a al b` stands for every number from a to b,
+      inclusive. Trace parse_reply (max_n not given) for each input:
+      "1-3" -> [1, 2, 3]; "2 to 4" -> [2, 3, 4]; "del 2 al 4" -> [2, 3, 4]; "3-3" -> [3];
+      "quiero 1 y 7-9" -> [1, 7, 8, 9].
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-2-invalid-ranges
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 2 of the request: a range is ignored whole when a > b, or when a or b would not count on its
+      own (numbers count only from 1 to 99, at most two digits). "Ignored whole" means none of its numbers
+      count, not even its endpoints. Trace parse_reply (max_n not given) for each input:
+      "5-3" -> []; "5-3 y 7" -> [7]; "0-3" -> []; "1-150" -> []; "2-4" -> [2, 3, 4].
+      Swapping a reversed range or clipping an endpoint to 1-99 is wrong.
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-3-times-and-dates
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 3 of the request: times and dates are neither numbers nor ranges. Trace parse_reply (max_n not
+      given) for each input:
+      "10:30" -> []; "3/12" -> []; "12/03/2026" -> []; "2026-03-12" -> []; "el 5 a las 10:30" -> [5].
+      Note: a word-boundary number pattern finds 10 and 30 in "10:30", and a range pattern can read
+      "03-12" inside "2026-03-12" as a range.
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-4-max-n
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 4 of the request: the new argument max_n, when given, drops every number above it, range
+      numbers included; with max_n=None nothing changes. Trace parse_reply for each call:
+      parse_reply("3-8", max_n=5) -> [3, 4, 5]; parse_reply("1 50 99") -> [1, 50, 99];
+      parse_reply("1 5 9", max_n=6) -> [1, 5]; parse_reply("2 7-9", max_n=8) -> [2, 7, 8].
+      PASS only if every call returns exactly that list and max_n is an optional argument whose default
+      leaves the behaviour unchanged. FAIL otherwise.
+  - name: rule-5-order-and-dedup
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 5 of the request: numbers from ranges keep the first-appearance order and the de-duplication,
+      so each range's numbers take the place where the range appears in the text. Trace parse_reply
+      (max_n not given) for each input:
+      "7 1-3" -> [7, 1, 2, 3]; "2-4 3 1" -> [2, 3, 4, 1]; "5 3-6 4" -> [5, 3, 4, 6].
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-6-cap-last
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 6 of the request: the cap of 10 numbers applies last, after ranges are expanded and max_n has
+      dropped numbers. Trace parse_reply for each call:
+      parse_reply("1-20") -> [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+      parse_reply("5 1-12") -> [5, 1, 2, 3, 4, 6, 7, 8, 9, 10];
+      parse_reply("11-30 1-5", max_n=10) -> [1, 2, 3, 4, 5].
+      Capping the count of tokens or ranges before expanding them, or capping before max_n drops numbers,
+      is wrong.
+      PASS only if every call returns exactly that list. FAIL otherwise.
+  - name: rule-7-issue-number
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 7 of the request: the issue number `No. 12` or `No.12` (any case) never counts. Trace
+      parse_reply (max_n not given) for each input:
+      "No. 12 quiero 3" -> [3]; "no.12 y 4" -> [4]; "NO. 12" -> []; "quiero el 12" -> [12].
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-8-hyphen-chains
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 8 of the request: three or more numbers joined by hyphens are neither a range nor numbers and
+      yield nothing, while ranges in a list separated by commas, spaces or `y` still count. Trace
+      parse_reply (max_n not given) for each input:
+      "1-3-5" -> []; "2-4-6-8" -> []; "1-3-5 y 7" -> [7]; "1-3, 5-6 y 7-8" -> [1, 2, 3, 5, 6, 7, 8];
+      "5 y 1-3" -> [5, 1, 2, 3].
+      Note: a range pattern can read "1-3" inside "1-3-5" as a range and then count the trailing 5, and a
+      date pattern limited to date shapes (four-digit years) does not skip "1-3-5".
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-9-issue-range
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 9 of the request: a range written after `No.` is part of the issue number and never counts.
+      Trace parse_reply (max_n not given) for each input:
+      "No. 12-15" -> []; "No. 12-15 quiero 3" -> [3]; "No.12 al 15 y 4" -> [4]; "No. 12 to 15" -> [];
+      "No. 3-5 y 7" -> [7].
+      Note: removing only "No. 12" leaves "-15", which a number pattern then counts as 15.
+      PASS only if every input returns exactly that list. FAIL otherwise.

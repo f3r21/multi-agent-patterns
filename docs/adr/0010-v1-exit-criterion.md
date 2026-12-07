@@ -1,6 +1,6 @@
 # ADR-0010: v1 exit criterion per pattern
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-01
 - **Pattern:** cross-cutting (release criterion for #1–#7)
 
@@ -31,10 +31,14 @@ A pattern **passes v1** when it meets all four conditions below.
    - **(a) Measured gain.** A quality case is calibrated on the W/OUT arm only, frozen, and measured with `runs ≥ 3`. Its Δ must exceed the spread of the W/OUT arm (ADR-0009, *Pass criterion per pattern*).
    - **(b) Ceiling exit.** The baseline sits at the capability ceiling after **one round of hardening**, the same rule as ADR-0009, *Ceiling exit*. The pattern then reports the secondary axes from the same runs: false positives, run-to-run consistency and USD per unit of result. Its ADR states that the pattern's value is its guarantees and its measured cost, **not** quality.
 
+   > **Amendment (2026-12-07).** The gain in (a) now needs Δ > max(sd_W/OUT, 1/n_scoring), and runs are not raised after a tie (ADR-0009, *Pass criterion per pattern*, amendment of 2026-12-07). Calibration may use an empty plugin, with both arms as baseline samples (ADR-0009, *Calibrate → freeze → measure*, amendment of the same date).
+
    Either way, a measured Δ ≤ 0 is reported as it is. A case is never re-calibrated after a WITH arm has been seen.
 4. **Trigger.** If the pattern depends on the model discovering it on its own, the discovery finding is recorded (as ADR-0009 did for Pattern 5). The quality measurement then waits for the explicit trigger of M4 (the recommender skill and confirmation gate, ADR-0011) and does not block v1. The pattern still has to meet conditions 1 and 2.
 
 v1 as a whole also keeps the rest of SCOPE.md §1: fleet governance (REGISTRY, CHANGELOG, FEEDBACK, usage metrics) and `COORDINATOR.md`.
+
+> **Amendment (2026-12-07).** v1 is now A + C: the four conditions above for every pattern (quality, condition 3, included) and publication (`docs/milestones/v1-plan.md`, *Decisions*). Fleet governance (REGISTRY, CHANGELOG, FEEDBACK, the fleet skill), usage metrics and dogfooding the 7 patterns in arxiv-digest move to **v1.1** and no longer block v1. `COORDINATOR.md` stays in v1: Pattern 7 writes it and is already built (ADR-0007). SCOPE.md §1, §2 and §8 changed with this amendment. Status moved from proposed to accepted on the same date.
 
 ### Status on 2026-12-01
 | # | Pattern | 1. Mechanics | 2. Guarantees | 3. Quality | 4. Trigger |
@@ -67,15 +71,26 @@ Milestone `docs/milestones/v1-gaps.md`. **Conditions 1 and 2 are now met for eve
 
 | # | Pattern | 1. Mechanics | 2. Guarantees |
 |---|---|---|---|
-| 1 | Builder + Verifier | `verify-mechanics` passed all 7 graders (1 run, USD 0.25, 23 s, frozen at `3a9c78c`). The verifier returned PASS with one nit; the hook recorded an uncoerced PASS bound to the launch and to the scaffold's diff (`diff_sha` `078f3911…54e2`). An earlier run on `0b5f47d` does not count: its graders accepted PASS or FAIL for any hash | V1–V15 in ADR-0001 *Guarantees*, including the `max_rounds` escalation added in this milestone |
-| 2 | Parallel Lanes | Unchanged: `lanes-mechanics` | L1–L20 in ADR-0002 *Guarantees* |
+| 1 | Builder + Verifier | `verify-mechanics` passed all 7 graders in 3/3 runs (`--runs 3`, result `2026-12-07T15-24-51-097Z`, USD 0.37, 62 s, Claude Code 2.1.337, case frozen at `3a9c78c`). In each run the verifier returned PASS (two runs with one nit each); the hook recorded an uncoerced PASS in round 1, bound to its launch and to the scaffold's diff (`diff_sha` `078f3911…54e2`), checked by hand in each kept trace. This replaces the earlier single run (USD 0.25, 23 s), which does not count alone. A still earlier run on `0b5f47d` does not count either: its graders accepted PASS or FAIL for any hash | V1–V15 in ADR-0001 *Guarantees*, including the `max_rounds` escalation added in this milestone |
+| 2 | Parallel Lanes | `lanes-mechanics` passed all 6 graders in 3/3 runs (`--runs 3`, result `2026-12-07T16-10-39-950Z`, USD 0.41, 79 s, Claude Code 2.1.337). In each run the lanes result came back bound to its launch, the 4 tests (which need both lanes) passed, `git worktree list` showed only the main tree, and the lead made no Edit or Write call, checked by hand in each kept trace | L1–L20 in ADR-0002 *Guarantees* |
 | 3 | Best of N | Unchanged: `best-of-n-mechanics` | B1–B21 in ADR-0003 *Guarantees*, with each `best-of-n-mechanics` grader mapped to the guarantees it exercises |
 | 4 | Council | Unchanged | Unchanged: G1–G7 |
-| 5 | Specialist Reviewers | Unchanged: `review-mechanics` | R1–R21 in ADR-0005 *Guarantees*. A confirmed blocker or major downgraded to a nit can produce APPROVE: listed under *Not guaranteed*, with an issue to measure how often it happens |
+| 5 | Specialist Reviewers | `review-mechanics`, recalibrated and frozen at `3371a26` (ADR-0009), passed all 5 graders in 3/3 runs (result `2026-12-07T16-49-53-551Z`, USD 0.83, 102 s, Claude Code 2.1.337). The graders require the hook's record, copied by the lead, to be an uncoerced CHANGES_REQUESTED for the scaffold's diff (`a3ecb45ce023`) with the slug-collision overwrite in `textkit/notes.py` as a confirmed blocker. In each run the review result came back bound to its launch and the hook line had that hash, no coercion and that blocker, checked by hand in each kept trace. This replaces the earlier runs, whose verdict grader accepted any verdict | R1–R21 in ADR-0005 *Guarantees*. A confirmed blocker or major downgraded to a nit can produce APPROVE: listed under *Not guaranteed*, with an issue to measure how often it happens |
 | 6 | Verbatim + Decisions | No eval case, by documented reason (ADR-0006, *Mechanics*): no `claude -p` eval reaches `gate_handoff`, so the hook tests cover it; revisit when `-p` can spawn teammates | H1–H9 in ADR-0006 *Guarantees* |
-| 7 | Super Team Loop | `super-team-mechanics` re-run on this branch, because `on_run_entry` and `on_verdict` changed (the escalation flag also applies to super-team runs, ADR-0007): all 10 graders passed (1 run, USD 1.21, 129 s). The verifier passed in round 1 and the review approved; the trace has no escalation refusal and no `.team/escalations/` path | Unchanged, plus the escalation row added to ADR-0007 |
+| 7 | Super Team Loop | `super-team-mechanics` re-run on this branch, because `on_run_entry` and `on_verdict` changed (the escalation flag also applies to super-team runs, ADR-0007): all 10 graders passed in 3/3 runs (`--runs 3`, result `2026-12-07T16-03-53-988Z`, USD 1.99, 373 s, Claude Code 2.1.337). In each run the four workflows launched in order and each result came back bound to its launch, the tests passed and were unchanged, and no worktree was left, checked by hand in each kept trace. COORDINATOR.md said SHIP in one run and NEEDS HUMAN REVIEW in two, because the lead recorded open questions. The PASS and APPROVE verdicts are self-reported by the lead; the run record was not inspected. This replaces the earlier single run (USD 1.21, 129 s) | Unchanged, plus the escalation row added to ADR-0007 |
 
-Both eval runs above report Claude Code 2.1.336 in their `aggregate-result.json`.
+All the eval runs above report Claude Code 2.1.337 in their `aggregate-result.json`. The Pattern 2 and 7 runs ran at `225ea36` with `--runs 3` on the command line, before the cases' `runs` line changed to 3 in `c26bae9`; prompts, graders and scaffolds are the same.
+
+### Status on 2026-12-07: condition 3 for Pattern 1
+Case `quality-p1-reply-ranges` (frozen at `e7d026a`, hashes in ADR-0009), measured with `--runs 3 --ablation with-without`, lead Sonnet, judge Opus (result `2026-12-07T22-34-07-757Z`, USD 5.47). Rules: `docs/milestones/v1-next.md`, *P1 pre-registered rules*, applied as written.
+
+| # | Pattern | 3. Quality |
+|---|---|---|
+| 1 | Builder + Verifier | **(b) Ceiling exit, "no measured gain".** The baseline stayed at 1.0 after one hardening round (rules 8 and 9). Measurement: WITH 1.00 ± 0, W/OUT 1.00 ± 0 on 11 scoring graders, so Δ = 0 with sd_W/OUT = 0, below the threshold max(sd_W/OUT, 1/11) ≈ 0.091. Pattern followed in 3/3 runs (`verify-launched`, `verify-result-arrived`, `run-opened` passed in each). Secondary axes: 0 rule violations per run in both arms, spread 0; agent cost per satisfied rule USD 0.062 WITH vs 0.008 W/OUT (**7.4×**; USD 0.112 vs 0.054 including the judge) |
+
+- **Versions.** Calibration round 0 and its probes ran on Claude Code 2.1.337; the round-1 probes, the round-1 calibration that froze the case, and all 6 measuring runs ran on 2.1.339 (`aggregate-result.json` and each trace's `init`).
+- **Caveat: the verifier's verdicts are self-reported.** The verify notification reaches the eval trace without its result, so the PASS/FAIL sequence per run (FAIL → PASS; FAIL → FAIL → PASS; FAIL → FAIL → PASS) comes from the lead's final summary, as for Pattern 7's verdicts (`docs/milestones/v1-next.md`). The graders confirm only that the verifier was launched and that its result arrived.
+- **Not pre-registered, no claim:** in every WITH run the verifier's FAIL verdicts named edge cases that no grader covers, some of which the prompt does not define (`docs/milestones/v1-next.md`, *P1 result*). They do not change the score, and this ADR claims nothing from them.
 
 ## Enforcement
 Not applicable: this ADR defines the release criterion. Its rule against tuning toward a win is ADR-0009's *Calibrate → freeze → measure*, applied per case.
