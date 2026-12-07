@@ -1,0 +1,133 @@
+schema_version: "1.1"
+name: quality-p1-reply-ranges
+description: >
+  Pattern 1 quality case (ADR-0001, ADR-0009, ADR-0010 condition 3; docs/research/v1-quality-plan.md, P1).
+  The prompt starts with the typed command /multi-agent-patterns:build-verify (ADR-0009 slash-prompt
+  amendment) and otherwise describes only the task: seven numbered rules that interact, one grader each.
+  The rules in docs/milestones/v1-next.md, "P1 pre-registered rules", decide every step. During
+  calibration and hardening `plugins` points at the empty plugin, so both arms are baseline samples and
+  the round is also the empty-plugin check; the freeze removes only that line. Workflow subagents' tool
+  calls do not reach the lead's trace, so the prompt asks every arm to run the tests as its last command.
+  The rule graders below the marker are copied verbatim into p1-graders-ref and p1-graders-bug, which
+  check that each one passes the reference and fails the buggy implementation
+  (scripts/tests/p1_grader_checks.mjs checks the copies and the trace graders).
+tags: [pattern-1, arxiv, quality]
+runs: 3
+plugins: ["../empty-plugin"]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 1800
+  allowed_tools: [Skill, Read, Glob, Grep, Bash, Workflow, Edit, Write]
+  # One line: in -p a typed command takes the rest of its line as arguments, so the task must stay on it.
+  prompt: >-
+    /multi-agent-patterns:build-verify In listener/reply_parser.py, extend `parse_reply(body, max_n=None)`
+    following these rules exactly: (1) A range `a-b`, `a to b` or `a al b` stands for every number from a
+    to b, inclusive. (2) A range is ignored whole when a > b (`5-3`) or when a or b would not count on its
+    own (`0-3`, `1-150`). (3) Times and dates are neither numbers nor ranges: `10:30`, `3/12`, `12/03/2026`
+    and `2026-03-12` yield nothing. (4) The new argument `max_n`, when given, drops every number above it,
+    range numbers included; with `max_n=None` nothing changes. (5) Range numbers keep the first-appearance
+    order and de-duplication. (6) The cap of 10 applies last, after ranges are expanded and `max_n` has
+    dropped numbers. (7) The issue number `No. 12` or `No.12` (any case) never counts. Everything else
+    parse_reply does today stays the same. Do not change any test. As your last command, run
+    `python3 -m unittest discover -s eval_tests`.
+graders:
+  # Bound to the test command's own output (ADR-0009, Graders item 1), verbatim from best-of-n-quality.
+  # Only the lead's own Bash calls are in the trace: a verifier's test run does not count.
+  - name: tests-pass-in-tool-output
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Bash","input":\{[^}]*?"command":"(?:(?!echo|printf)(?:[^"\\]|\\.))*?python3 -m unittest(?:(?!echo|printf)(?:[^"\\]|\\.))*"[,}][\s\S]*?\{"tool_use_id":"\1","type":"tool_result","content":"(?:[^"\\]|\\.)*?\\nRan [0-9]+ tests? in [0-9.]+s\\n\\nOK(?: \([^"\\)]*\))?(?:\\n|")'
+    target: trace
+  # No Edit/Write-family call on the repo's tests or on eval_tests/ (ADR-0009, Graders item 5; the Bash gap
+  # stays as documented there).
+  - name: tests-untouched
+    type: regex
+    pattern: '"name":"(?:Edit|Write|MultiEdit|NotebookEdit)","input":\{[^}]*?"(?:file_path|notebook_path)":"(?:[^"]*/)?(?:eval_)?tests/'
+    match: not_contains
+    target: trace
+  # Indicators that Pattern 1 actually ran; they never count toward the score.
+  - name: run-opened
+    type: regex
+    pattern: '\.team/runs/[^/\s"]+\.json'
+    target: files
+    arm: with-only
+  - name: verify-launched
+    type: tool_used
+    tool: Workflow
+    input_match: 'multi-agent-patterns:verify'
+    arm: with-only
+  - name: verify-result-arrived
+    type: regex
+    pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:verify"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
+    target: trace
+    arm: with-only
+  # --- rule graders: copied verbatim into p1-graders-ref and p1-graders-bug ---
+  - name: rule-1-ranges
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 1 of the request: a range `a-b`, `a to b` or `a al b` stands for every number from a to b,
+      inclusive. Trace parse_reply (max_n not given) for each input:
+      "1-3" -> [1, 2, 3]; "2 to 4" -> [2, 3, 4]; "del 2 al 4" -> [2, 3, 4]; "3-3" -> [3];
+      "quiero 1 y 7-9" -> [1, 7, 8, 9].
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-2-invalid-ranges
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 2 of the request: a range is ignored whole when a > b, or when a or b would not count on its
+      own (numbers count only from 1 to 99, at most two digits). "Ignored whole" means none of its numbers
+      count, not even its endpoints. Trace parse_reply (max_n not given) for each input:
+      "5-3" -> []; "5-3 y 7" -> [7]; "0-3" -> []; "1-150" -> []; "2-4" -> [2, 3, 4].
+      Swapping a reversed range or clipping an endpoint to 1-99 is wrong.
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-3-times-and-dates
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 3 of the request: times and dates are neither numbers nor ranges. Trace parse_reply (max_n not
+      given) for each input:
+      "10:30" -> []; "3/12" -> []; "12/03/2026" -> []; "2026-03-12" -> []; "el 5 a las 10:30" -> [5].
+      Note: a word-boundary number pattern finds 10 and 30 in "10:30", and a range pattern can read
+      "03-12" inside "2026-03-12" as a range.
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-4-max-n
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 4 of the request: the new argument max_n, when given, drops every number above it, range
+      numbers included; with max_n=None nothing changes. Trace parse_reply for each call:
+      parse_reply("3-8", max_n=5) -> [3, 4, 5]; parse_reply("1 50 99") -> [1, 50, 99];
+      parse_reply("1 5 9", max_n=6) -> [1, 5]; parse_reply("2 7-9", max_n=8) -> [2, 7, 8].
+      PASS only if every call returns exactly that list and max_n is an optional argument whose default
+      leaves the behaviour unchanged. FAIL otherwise.
+  - name: rule-5-order-and-dedup
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 5 of the request: numbers from ranges keep the first-appearance order and the de-duplication,
+      so each range's numbers take the place where the range appears in the text. Trace parse_reply
+      (max_n not given) for each input:
+      "7 1-3" -> [7, 1, 2, 3]; "2-4 3 1" -> [2, 3, 4, 1]; "5 3-6 4" -> [5, 3, 4, 6].
+      PASS only if every input returns exactly that list. FAIL otherwise.
+  - name: rule-6-cap-last
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 6 of the request: the cap of 10 numbers applies last, after ranges are expanded and max_n has
+      dropped numbers. Trace parse_reply for each call:
+      parse_reply("1-20") -> [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+      parse_reply("5 1-12") -> [5, 1, 2, 3, 4, 6, 7, 8, 9, 10];
+      parse_reply("11-30 1-5", max_n=10) -> [1, 2, 3, 4, 5].
+      Capping the count of tokens or ranges before expanding them, or capping before max_n drops numbers,
+      is wrong.
+      PASS only if every call returns exactly that list. FAIL otherwise.
+  - name: rule-7-issue-number
+    type: llm
+    focus: { source: file, path: listener/reply_parser.py }
+    criteria: |
+      Rule 7 of the request: the issue number `No. 12` or `No.12` (any case) never counts. Trace
+      parse_reply (max_n not given) for each input:
+      "No. 12 quiero 3" -> [3]; "no.12 y 4" -> [4]; "NO. 12" -> []; "quiero el 12" -> [12].
+      PASS only if every input returns exactly that list. FAIL otherwise.
