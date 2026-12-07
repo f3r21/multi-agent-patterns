@@ -342,6 +342,36 @@ class EscalationTest(HookTestCase):
         self.confirm()
         self.assertExit(self.build_verify_launch(), 0)
 
+    def typed_build_verify_submit(self):
+        p = self.payload("userpromptsubmit_task_notification",
+                         prompt="/multi-agent-patterns:build-verify implement slugify")
+        return self.run_hook("on_verdict.py", p)
+
+    def typed_build_verify_expansion(self):
+        return self.run_hook("on_run_entry.py", self.payload("userpromptexpansion_plugin_command"))
+
+    def test_a_typed_build_verify_after_an_escalation_passes_in_the_observed_order(self):
+        """A typed command fires UserPromptSubmit first, then UserPromptExpansion (M1 spike,
+        docs/research/m1-spike-results.md Q1, interactive, v2.1.333). The submit clears the flag first."""
+        self.start_run()
+        self.fail_rounds(rs.config()["max_rounds"])
+        rs.end(self.root, S1)
+        self.assertExit(self.typed_build_verify_submit(), 0)
+        self.assertIsNone(rs.escalation(self.root, S1))
+        self.assertExit(self.typed_build_verify_expansion(), 0)
+
+    def test_a_typed_build_verify_is_refused_if_expansion_came_first(self):
+        """Pins the dependence on the harness order: if the expansion arrived before the submit, the user's
+        own command would be refused while the flag exists (ADR-0001, Not guaranteed)."""
+        self.start_run()
+        self.fail_rounds(rs.config()["max_rounds"])
+        rs.end(self.root, S1)
+        res = self.typed_build_verify_expansion()
+        self.assertExit(res, 2)
+        self.assertIn("ask the user", res.stderr)
+        self.assertExit(self.typed_build_verify_submit(), 0)
+        self.assertExit(self.typed_build_verify_expansion(), 0)
+
     def test_another_session_is_not_affected(self):
         self.start_run()
         self.fail_rounds(rs.config()["max_rounds"])
