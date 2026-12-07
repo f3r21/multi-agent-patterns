@@ -57,6 +57,14 @@ Written and committed before any run of `quality-p1-reply-ranges` (v1-plan proce
 - **Escalation.** A WITH run that hits `max_rounds` without a PASS is scored as it is.
 - **Measurement cap.** The measurement runs with `--max-cost-usd 8`. Before it starts, Fernando raises `CAP_MAX` to 8 in `scripts/eval.sh` and sets `.eval-budget` to at least USD 16 (2 × cap): a recharge of (16 − balance left), about USD 3–6 after calibration.
 
+### P1 calibration record (2026-12-07, lead Sonnet, judge Opus)
+
+- Probes before round 0 (rules 1–7): ref 7/7 PASS (`2026-12-07T21-04-19-802Z`, USD 0.37), bug 0/7 (`2026-12-07T21-15-02-109Z`, USD 0.22).
+- Round 0 (n = 9, `2026-12-07T21-20-16-019Z`, USD 1.05): real plugin not loaded in either arm; both baseline samples 1.0, Δ = 0. Q1 settled: the stdlib `eval_tests` ran in the eval sandbox (11 tests, OK). Decision (*Ceiling*): harden once.
+- Probes before round 1 (rules 1–9): ref 9/9 PASS (`2026-12-07T22-19-05-899Z`, USD 0.51), bug 0/9 (`2026-12-07T22-21-40-846Z`, USD 0.32). Isolation matrix: `python3 scripts/tests/p1_rule_matrix.py`.
+- Round 1 (n = 11, `2026-12-07T22-22-38-590Z`, USD 1.23): real plugin not loaded in either arm; both baseline samples 1.0 (11/11), Δ = 0. Decision (*Ceiling*): Ceiling exit, no second round; freeze and measure `runs: 3` for the secondary axes.
+- Freeze: the `plugins:` line removed, nothing else; hashes in ADR-0009, *Calibrate → freeze → measure*.
+
 ## Not blocking v1 (SCOPE B, C, D)
 
 Governance (REGISTRY, CHANGELOG, FEEDBACK, fleet skill), usage metrics, dogfooding in arxiv-digest; LICENSE, icon, README, marketplace; fixture regeneration docs, `/bug` for the auto-mode block, the thin M3 review, `excludedCommands`. Scope decision ~~still open: v1 = A + C (+ D6) or A + B + C~~ taken on 2026-12-07: v1 = A + C, governance and dogfooding in v1.1, D6 a v1.1 fix unless the P2 probe shows it matters (`v1-plan.md`, ADR-0010 amendment).

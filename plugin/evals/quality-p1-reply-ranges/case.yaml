@@ -14,7 +14,6 @@ description: >
   (scripts/tests/p1_grader_checks.mjs checks the copies and the trace graders).
 tags: [pattern-1, arxiv, quality]
 runs: 3
-plugins: ["empty-plugin"]
 context:
   scaffold_script: scaffold.sh
 execution:
