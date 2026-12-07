@@ -58,6 +58,7 @@ Three layers, each covering what the others cannot:
     - `super-team-mechanics`: `5082ed06929ea3539ba25c81045d6b2e299b21f173b01c673bfaaeb45e64836e`
     - `lanes-mechanics`: `0a49451ea7773a3756ad0a5df86f68fe364da0b6ec1a362023af1389b68e4f11`
     - `review-mechanics`: `13b0aabd6cac67234665a0e31918b70681c4834a27cd4b0be005a504de2fc950`
+  - *Changing the prompt restarts the freeze.* Later on 2026-12-07 `review-mechanics` was recalibrated: its verdict grader accepted APPROVE or CHANGES_REQUESTED for a change that is wrong on purpose. The prompt now asks the lead to copy the hook's `Review … recorded for diff …` line, and the graders require an uncoerced CHANGES_REQUESTED for the scaffold's diff hash with the slug-collision overwrite as a confirmed blocker. Its earlier runs no longer apply; the case was frozen again and re-run at `runs: 3`. SHA-256 of its `case.yaml` after the change: `c141ca06d75238678ad676448ac7dc15438914464b81e8798947b6141c541b77`.
 - **Ceiling exit.** Hardening a case is bounded. If a quality case still sits at the capability ceiling on the baseline after one round of hardening, that is recorded as a **result**, not as a reason to keep hardening: "at this diff size, one agent reviews as well as the pattern". The pattern is then measured on other axes, from the same runs:
   - **False positives:** blocker/major findings that match no planted defect and no real defect, plus decoys reported as real.
   - **Run-to-run consistency:** the spread of the score, and which planted defects each run finds.
