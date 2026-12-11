@@ -1,6 +1,6 @@
 # M4, PR 1: the discovery trigger and its measurement
 
-Branch `m4-trigger-governance`, rebased on master (it includes PR #12: CI, `run_node()`, the schema
+Branch `m4-trigger-governance`, rebased on master (it includes PR #12 of the earlier repository: CI, `run_node()`, the schema
 test, permissions). Already on the branch:
 - the SOTA and the council decision (`docs/research/m4-trigger-sota.md`);
 - ADR-0011;

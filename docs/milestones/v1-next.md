@@ -1,6 +1,6 @@
 # Next after v1-gaps (seed for the next kickoff)
 
-Written 2026-12-07, after PR #16 merged (`d8a117c`). Not started. Each item says where it came from.
+Written 2026-12-07, after PR #16 of the earlier repository merged (`d8a117c`). Not started. Each item says where it came from.
 
 ## Evidence gaps found after the merge
 
@@ -126,8 +126,8 @@ v1 is paused at a stable point. Nothing below is decided unless it says so.
 ### Operational state at the pause
 - `.eval-budget`: USD 10.53.
 - `CAP_MAX`: 5 in `scripts/eval.sh`, restored after the P1 measurement (`141c1c9`; it was raised to 8 in `0810f4e`). Measuring with a cap of 8 again needs `CAP_MAX` raised again and `.eval-budget` ≥ 16.
-- Branch `v1-next`: 10 commits ahead of `origin/v1-next`, not pushed; PR body in `plugin/evals/results/pr-v1-next-p1.md` (gitignored).
-- Issues: two drafts in `docs/issues-draft/`, not yet opened on GitHub.
+- Branch `v1-next`: merged into master as PR #17 of the earlier repository (merge commit `d7e3e4a`).
+- Issues: the two drafts in `docs/issues-draft/` were opened as #18 and #19 in the earlier repository; their fix is on branch `fix/run-ctl-root-and-chaining`. The P5 severity issue (#15 there) is #1 in this repository.
 - Claude Code 2.1.339 at the last measurement.
 
 ### First step on restart
