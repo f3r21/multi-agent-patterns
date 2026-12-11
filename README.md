@@ -65,7 +65,7 @@ Install from this repository's marketplace:
 
 ```bash
 claude plugin marketplace add f3r21/multi-agent-patterns
-claude plugin install multi-agent-patterns@f3r21-plugins
+claude plugin install multi-agent-patterns@f3r21-agents
 ```
 
 Or, in a session: `/plugin install multi-agent-patterns --marketplace f3r21/multi-agent-patterns`.
@@ -142,7 +142,7 @@ clean committed tree. It reads its API key from the macOS Keychain, so it is mac
 
 ```text
 plugin/            the shipped plugin: agents/, skills/, workflows/, hooks/, evals/
-.claude-plugin/    marketplace.json: this repository is also the f3r21-plugins marketplace
+.claude-plugin/    marketplace.json: this repository is also the f3r21-agents marketplace
 docs/adr/          one decision record per pattern, plus harness and release decisions
 docs/research/     experiment write-ups (teams-lab, spikes, trigger eval)
 docs/milestones/   milestone plans and the v1 pause notes
