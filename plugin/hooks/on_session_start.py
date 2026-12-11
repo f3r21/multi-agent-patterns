@@ -96,7 +96,7 @@ def main(proc_args=None):
                 "(pattern '{}', run_id {}). Its hook gates do not apply to this session yet. If you are "
                 "continuing that run, adopt it with: {}").format(
                     sid, cand, run.get("pattern"), run.get("run_id"),
-                    rs.run_ctl_command("adopt", "--session", sid, "--from", cand)))
+                    rs.run_ctl_command(root, "adopt", "--session", sid, "--from", cand)))
             return
 
 

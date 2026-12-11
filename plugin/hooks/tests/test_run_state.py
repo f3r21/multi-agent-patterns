@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import time
 
 from helpers import S1, S2, HookTestCase, rs
@@ -12,7 +13,7 @@ class RunStartTest(HookTestCase):
         self.assertExit(r, 0)
         run = self.run_state()
         self.assertEqual((run["status"], run["pattern"], run["run_id"]), ("active", "build-verify", S1 + "-1"))
-        self.assertIn("run_ctl.py\" end --session " + S1, self.context(r))
+        self.assertIn("run_ctl.py\" --root {} end --session {}".format(self.root, S1), self.context(r))
 
     def test_typed_plugin_command_starts_run(self):
         self.assertExit(self.run_hook("on_run_entry.py", self.payload("userpromptexpansion_plugin_command")), 0)
@@ -80,3 +81,35 @@ class AdoptTest(HookTestCase):
         rs.end(self.root, S1)
         with open(rs.run_path(self.root, S1)) as f:
             self.assertEqual(json.load(f)["status"], "ended")
+
+
+class HookGivenEndCommandTest(HookTestCase):
+    """P1 run 1: `run_ctl end` said "no run for session" for a run that a typed command had opened. The Bash
+    tool gets no CLAUDE_PROJECT_DIR and keeps the lead's last cd, so run_ctl resolved the root from a
+    directory that was not the project root. The command the hook gives now names the root."""
+
+    def end_command(self):
+        r = self.run_hook("on_run_entry.py", self.payload("userpromptexpansion_plugin_command"))
+        self.assertExit(r, 0)
+        ctx = self.context(r)
+        return ctx[ctx.index("python3 "):].strip()
+
+    def run_as_lead_bash(self, command, cwd):
+        env = dict(os.environ)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        return subprocess.run(command, shell=True, cwd=cwd, env=env, capture_output=True, text=True)
+
+    def test_the_given_end_command_ends_the_run_from_a_subdirectory(self):
+        cmd = self.end_command()
+        r = self.run_as_lead_bash(cmd, os.path.join(self.root, "textkit"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.run_state()["status"], "ended")
+
+    def test_without_root_from_a_subdirectory_the_error_says_where_it_looked(self):
+        self.end_command()
+        r = self.run_as_lead_bash('python3 "{}" end --session {}'.format(rs.RUN_CTL, S1),
+                                  os.path.join(self.root, "textkit"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no run for session", r.stderr)
+        self.assertIn(os.path.join(self.root, "textkit", ".team", "runs"), r.stderr)
+        self.assertEqual(self.run_state()["status"], "active")

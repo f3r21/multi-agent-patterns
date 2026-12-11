@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -93,8 +94,10 @@ def emit_context(event, text, system_message=None):
         print(json.dumps(out))
 
 
-def run_ctl_command(sub, *args):
-    return 'python3 "{}" {} {}'.format(RUN_CTL, sub, " ".join(args)).strip()
+def run_ctl_command(root, sub, *args):
+    """The exact command a hook gives the lead. It names the project root: the Bash tool does not get
+    CLAUDE_PROJECT_DIR and keeps the lead's last cd, so run_ctl cannot rely on its cwd (P1 run 1)."""
+    return 'python3 "{}" --root {} {} {}'.format(RUN_CTL, shlex.quote(root), sub, " ".join(args)).strip()
 
 
 def load_run(root, sid):
