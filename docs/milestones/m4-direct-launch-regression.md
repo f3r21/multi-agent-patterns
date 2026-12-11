@@ -1,6 +1,6 @@
 # Follow-up: the session rule delays direct launches of parallel lanes
 
-Found by the M4 trigger eval, `docs/research/m4-trigger-eval.md`, *Finding*. It is not fixed in M4 PR 1: the skill, the rule and the thresholds were frozen at `1e7efdf` for the held-out measurement.
+Found by the M4 trigger eval, `docs/research/m4-trigger-eval.md`, *Finding*. It is not fixed in M4 PR 1: the skill, the rule and the thresholds were frozen at `b7f3f8c` for the held-out measurement.
 
 ## Problem
 When the user names a pattern, the model should load that pattern's skill directly. With the session rule on, it sometimes explores the repo first. Every miss had `Bash` as its first call.

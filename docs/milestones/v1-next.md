@@ -1,25 +1,25 @@
 # Next after v1-gaps (seed for the next kickoff)
 
-Written 2026-12-07, after PR #16 merged (`0e969f7`). Not started. Each item says where it came from.
+Written 2026-12-07, after PR #16 merged (`d8a117c`). Not started. Each item says where it came from.
 
 ## Evidence gaps found after the merge
 
 - **Conditions closed on one run.** The eval docs say one run of a non-deterministic agent tells little and a change should be confirmed at the default three runs; ADR-0009 already sets `runs: 3` for cases. Yet four mechanics cases are `runs: 1`: `verify-mechanics`, `super-team-mechanics`, `lanes-mechanics`, `review-mechanics`. ADR-0010 marks condition 1 met for P1 on one run of `verify-mechanics`.
   - Proposal: a condition of ADR-0010 is closed only on `runs: 3`. Re-run `verify-mechanics` at `--runs 3` on its frozen commit (about USD 0.75), then the other three as they are touched.
-  - **Done (2026-12-07):** the four cases are `runs: 3` (`c26bae9`) and each passed 3/3 (ADR-0010, *Status on 2026-12-07*). The rule is v1-plan process rule 2.
+  - **Done (2026-12-07):** the four cases are `runs: 3` (`8db9f8c`) and each passed 3/3 (ADR-0010, *Status on 2026-12-07*). The rule is v1-plan process rule 2.
 - **Models are not pinned.** ADR-0009 says model and effort are pinned in `execution`, but no `case.yaml` sets a model. Scores move when the harness default moves.
   - Proposal: pin `--model` and `--judge-model` on every run (enforced by `scripts/eval.sh`), or pin them in each case's `execution`, and amend ADR-0009 to say which.
-  - **Done (2026-12-07):** `scripts/eval.sh` requires both flags (`d82d742`); ADR-0009 amendment under *Cases*.
+  - **Done (2026-12-07):** `scripts/eval.sh` requires both flags (`71b81ea`); ADR-0009 amendment under *Cases*.
 - **P7 verdicts are self-reported.** ADR-0010 closes P7 condition 1 with a caveat: the PASS and APPROVE come from the lead's reply, not from the run record. This can be closed without a plugin change: super-team is not ephemeral, so the lead has `run_ctl status`. The `super-team-mechanics` prompt asks for it at the end, and the graders read the verify and review records in the trace, as `verify-mechanics` does. The caveat stays until then.
 
 ## Automation (levels agreed on 2026-12-07)
 
-- **`scripts/eval.sh`** (committed: `d82d742`, `0dd0e1a`, `b838aee`): the only path for Claude Code to run evals. Requires `--max-cost-usd` ≤ USD 5, `--model` and `--judge-model`; checks a branch budget in `.eval-budget` (cap ×2, because `--max-cost-usd` is checked only before each run starts); charges `costUsd` from the new `aggregate-result.json`; logs to `.eval-budget.log`. USD is the list-price estimate, not Max 5x plan usage.
+- **`scripts/eval.sh`** (committed: `71b81ea`, `855c28c`, `0ddd011`): the only path for Claude Code to run evals. Requires `--max-cost-usd` ≤ USD 5, `--model` and `--judge-model`; checks a branch budget in `.eval-budget` (cap ×2, because `--max-cost-usd` is checked only before each run starts); charges `costUsd` from the new `aggregate-result.json`; logs to `.eval-budget.log`. USD is the list-price estimate, not Max 5x plan usage.
 - **Settings change, for Fernando to apply** (settings are edit-protected):
   - allow `Bash(scripts/eval.sh *)`;
   - keep deny `Bash(claude plugin eval*)`;
   - deny `Edit(scripts/eval.sh)` and `Edit(.eval-budget*)` (Edit rules cover all file-editing tools).
-- **`scripts/eval.sh` requires a clean repo and a target inside `plugin/evals/`** (`b838aee`): no uncommitted or untracked files anywhere, not only under `plugin/`. The script runs outside the sandbox (`excludedCommands`), and ADR-0008's spike showed that an excluded command can reopen every path, so whatever runs unsandboxed is committed first, under `plugin/evals/`.
+- **`scripts/eval.sh` requires a clean repo and a target inside `plugin/evals/`** (`0ddd011`): no uncommitted or untracked files anywhere, not only under `plugin/`. The script runs outside the sandbox (`excludedCommands`), and ADR-0008's spike showed that an excluded command can reopen every path, so whatever runs unsandboxed is committed first, under `plugin/evals/`.
 - **Working rule: edits under `plugin/` are made in manual mode.** In auto mode the classifier gives no verdict for Edit under `plugin/` and the edit fails (2026-12-07, every attempt); in manual mode the same Edit works under the `Edit(plugin/**)` permission.
 - **Dogfooding as a detector, not a judge.** Run the plugin's own review (P5) on each branch before the PR. Same-family judges can favour their own output, so it does not replace Fernando's gates: budget, freeze, merge. Prefer deterministic graders; when a judge is needed, use a different `--judge-model`.
 
@@ -36,7 +36,7 @@ Written 2026-12-07, after PR #16 merged (`0e969f7`). Not started. Each item says
   - **Probe result (2026-12-07, `q2-slash-lanes`, ADR-0009 *Evidence*):** under `claude -p` the typed command expands and opens the run with no gate refusal, and the no-plugin arm treats the unknown command as text, so Δ stays measurable. But WITH did not launch `multi-agent-patterns:lanes`: it did the work alone. Under the agreed decision rule, slash is **not viable for P2** until the reason is known. D6 is not the reason, because the skill was loaded.
   - **Separate follow-up: the skill was not followed into lanes.** The skill's own "Default to a single agent" check rejected lanes for two one-line functions. To find out: does the same slash prompt launch lanes on a task of P2 size (two services, several rules each)? If not, the check (or the skill text) is what blocks P2, not the trigger.
 - **Quality budget.** About USD 29–49 for P1, P2 and P7. Start with P1 W/OUT calibration at `--runs 1`.
-- **Review of `b992b91`:**
+- **Review of `3326a0a`:**
   - ADR-0001 "Not guaranteed" should say that without the sandbox, Bash can delete `.team/escalations/` (same limit as the run records).
   - A `/build-verify` typed by the user right after an escalation: check whether `UserPromptExpansion` fires before the `UserPromptSubmit` that clears the flag; if so, the user's own command is refused. Add a test either way.
 
@@ -67,7 +67,7 @@ Written and committed before any run of `quality-p1-reply-ranges` (v1-plan proce
 
 ### P1 result (2026-12-07)
 
-Measured at `e7d026a` with `--runs 3 --ablation with-without --max-cost-usd 8` (result `2026-12-07T22-34-07-757Z`, USD 5.47). Every run: real plugin loaded in WITH and absent in W/OUT (`init` check), Claude Code 2.1.339.
+Measured at `4b49731` with `--runs 3 --ablation with-without --max-cost-usd 8` (result `2026-12-07T22-34-07-757Z`, USD 5.47). Every run: real plugin loaded in WITH and absent in W/OUT (`init` check), Claude Code 2.1.339.
 
 | Run | Arm | Score (11) | Rules failed | Cost USD (judge) | Agent USD | Verify (lead's summary) |
 |---|---|---|---|---|---|---|
@@ -104,11 +104,11 @@ v1 is paused at a stable point. Nothing below is decided unless it says so.
   - agent cost per satisfied rule USD 0.062 vs 0.008 (7.4×).
   - Caveat: the verifier's verdicts are the lead's self-report, as for P7.
   - Key commits:
-    - `7fb7a8b`: pre-registered rules and the Δ amendment;
-    - `9910e42`: case and probes;
-    - `615c1cc`: hardening;
-    - `e7d026a`: freeze;
-    - `f84a40c`: result.
+    - `9a895f5`: pre-registered rules and the Δ amendment;
+    - `586b94b`: case and probes;
+    - `86aeaca`: hardening;
+    - `4b49731`: freeze;
+    - `7cfb862`: result.
 
 ### Open decision: condition 3 for P2, P7 and P3–P5
 - **Option A.** Amend condition 3 on external evidence plus P1. The external evidence is TeamBench (arXiv 2605.07073): strong models working alone do not gain from coordinating. Cited by Fernando; read the paper and quote its numbers before any amendment relies on it (CLAUDE.md rule 10).
@@ -125,7 +125,7 @@ v1 is paused at a stable point. Nothing below is decided unless it says so.
 
 ### Operational state at the pause
 - `.eval-budget`: USD 10.53.
-- `CAP_MAX`: 5 in `scripts/eval.sh`, restored after the P1 measurement (`e91e4c5`; it was raised to 8 in `498b973`). Measuring with a cap of 8 again needs `CAP_MAX` raised again and `.eval-budget` ≥ 16.
+- `CAP_MAX`: 5 in `scripts/eval.sh`, restored after the P1 measurement (`141c1c9`; it was raised to 8 in `0810f4e`). Measuring with a cap of 8 again needs `CAP_MAX` raised again and `.eval-budget` ≥ 16.
 - Branch `v1-next`: 10 commits ahead of `origin/v1-next`, not pushed; PR body in `plugin/evals/results/pr-v1-next-p1.md` (gitignored).
 - Issues: two drafts in `docs/issues-draft/`, not yet opened on GitHub.
 - Claude Code 2.1.339 at the last measurement.

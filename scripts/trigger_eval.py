@@ -27,7 +27,7 @@ from lib.trigger import GATED, PREFIX  # noqa: E402
 from on_session_start import RULE  # noqa: E402
 
 PROMPTS = os.path.join("plugin", "evals", "trigger-discovery", "prompts.json")
-FROZEN_COMMIT = "01b05ec"  # commit that froze the held-out prompts
+FROZEN_COMMIT = "794a0ef"  # commit that froze the held-out prompts
 FIXTURES = os.path.join(ROOT, "plugin", "evals", "fixtures")
 RESULTS = os.path.join(ROOT, "plugin", "evals", "results", "trigger")
 STOP_HOOK = os.path.join(ROOT, "scripts", "trigger_eval_stop.py")

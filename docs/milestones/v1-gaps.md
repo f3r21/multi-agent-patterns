@@ -48,14 +48,14 @@ Done on `v1-gaps`. Hook tests are green and `claude plugin validate --strict` pa
 
 | Commit | What |
 |---|---|
-| `b992b91` | `max_rounds` escalation flag in code. Fernando's decision: it blocks `verify` and `build-verify` in the session until the user's next prompt, super-team included. Amends ADR-0001 and ADR-0007 |
-| `fae8db5`, `44faebf`, `97fa0fa`, `96c5926` | Item 1: Guarantees in ADR-0001 (V1–V15), ADR-0002 (L1–L20, amendment), ADR-0005 (R1–R21) and ADR-0006 (H1–H9, amendment). No new test failed |
-| `0b5f47d` | Item 2: `verify-mechanics` (P1); documented reason for P6 in ADR-0006 |
-| `456ea92` | Item 3: ADR-0003 Guarantees B1–B21 and the `best-of-n-mechanics` mapping |
-| `8e4d003` | Item 4: `docs/research/v1-quality-plan.md`. Plan only, waiting for approval |
-| `3a9c78c` | `verify-mechanics` grader calibration fix, refrozen (`case.yaml` `119cf8f`, `scaffold.sh` `10fe44a`) |
+| `3326a0a` | `max_rounds` escalation flag in code. Fernando's decision: it blocks `verify` and `build-verify` in the session until the user's next prompt, super-team included. Amends ADR-0001 and ADR-0007 |
+| `30afa13`, `e0965f6`, `b3ed6b2`, `5702a38` | Item 1: Guarantees in ADR-0001 (V1–V15), ADR-0002 (L1–L20, amendment), ADR-0005 (R1–R21) and ADR-0006 (H1–H9, amendment). No new test failed |
+| `51577b2` | Item 2: `verify-mechanics` (P1); documented reason for P6 in ADR-0006 |
+| `847d5f7` | Item 3: ADR-0003 Guarantees B1–B21 and the `best-of-n-mechanics` mapping |
+| `9e2c533` | Item 4: `docs/research/v1-quality-plan.md`. Plan only, waiting for approval |
+| `96bfe0f` | `verify-mechanics` grader calibration fix, refrozen (`case.yaml` `119cf8f`, `scaffold.sh` `10fe44a`) |
 
-`verify-mechanics` is frozen at `3a9c78c`. Expected `diff_sha` is `078f39112f9cc546e8088463b0e23f0b843764b2a81206d778faf65dc9d654e2`. Earlier runs on `0b5f47d` do not count: the first ran without `--scaffold`, and the second ran under the old graders and its trace was lost. Command:
+`verify-mechanics` is frozen at `96bfe0f`. Expected `diff_sha` is `078f39112f9cc546e8088463b0e23f0b843764b2a81206d778faf65dc9d654e2`. Earlier runs on `51577b2` do not count: the first ran without `--scaffold`, and the second ran under the old graders and its trace was lost. Command:
 
 ```
 claude plugin eval plugin/evals/verify-mechanics --ablation none --scaffold --keep-temp --no-publish --allow-tools Bash Workflow Skill Read Grep Glob
@@ -64,7 +64,7 @@ claude plugin eval plugin/evals/verify-mechanics --ablation none --scaffold --ke
 The trace path is `tracePath` in the new `plugin/evals/results/<timestamp>/aggregate-result.json`, which has the form `/private/tmp/e-XXXXXX/out/trace.jsonl`.
 
 **Still open:**
-- **Commit F.** Add a new "Status on <date>" section to ADR-0010 with conditions 1 and 2 per pattern, and update its Consequences bullet. It waits for the `verify-mechanics` run on `3a9c78c`:
+- **Commit F.** Add a new "Status on <date>" section to ADR-0010 with conditions 1 and 2 per pattern, and update its Consequences bullet. It waits for the `verify-mechanics` run on `96bfe0f`:
   - P1: `verify-mechanics` result;
   - P6: documented reason;
   - P2 and P5: guarantees listed;

@@ -51,7 +51,7 @@ From the council (`docs/research/m4-trigger-sota.md` §5):
   - Held-out prompts are frozen before calibration, and the first tool call is scored in code.
   - Gate: each indirect prompt ≥0.5, near-miss false recommendations ≤10%.
   - Comparison: skill alone against skill + C, then B, then the Ceiling exit (ADR-0010).
-- Measured on 2026-12-03 (`docs/research/m4-trigger-eval.md`, *Results*), with the calibration frozen at `1e7efdf`, on the held-out half:
+- Measured on 2026-12-03 (`docs/research/m4-trigger-eval.md`, *Results*), with the calibration frozen at `b7f3f8c`, on the held-out half:
   - `skill+rule` passes the gate on both models: indirect 15/15 on Sonnet and on Opus, near-miss false recommendations 0.
   - `skill-only` never fires (indirect 0/15). So C is needed, and B was not used.
 - The session rule delays direct launches of parallel lanes. With the rule, D6 loaded `parallel-lanes` in 0/3 runs on Sonnet and 1/3 on Opus, against 3/3 without it, and D1 behaved the same way on dev. The follow-up is `docs/milestones/m4-direct-launch-regression.md`.

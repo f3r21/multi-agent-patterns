@@ -23,7 +23,7 @@ Supersedes the scope notes in `v1-next.md` (which stays as the record of what wa
 1. Amend ADR-0010 (scope A + C; status `proposed` → `accepted`) and SCOPE.md §1/§8 (governance and dogfooding → v1.1).
 2. ADR-0009: models are pinned by `scripts/eval.sh` (`--model`, `--judge-model`), not in `case.yaml`; slash-prompt rule for quality cases (the W/OUT arm reads the command as text, Q2 probe).
 3. `v1-next.md`: fix stale lines (eval.sh "uncommitted on master"; the Q2 outcome is outcome 4 of the pre-registered rule in v1-next.md, slash not yet viable for P2).
-4. Review of `b992b91`: ADR-0001 *Not guaranteed* (Bash can delete `.team/escalations/` without the sandbox); test the `UserPromptExpansion` vs `UserPromptSubmit` order for a typed `/build-verify` after an escalation.
+4. Review of `3326a0a`: ADR-0001 *Not guaranteed* (Bash can delete `.team/escalations/` without the sandbox); test the `UserPromptExpansion` vs `UserPromptSubmit` order for a typed `/build-verify` after an escalation.
 
 ## Phase 1: P1 quality (Builder + Verifier)
 Case `quality-p1-reply-ranges` from the quality plan, prompt starting with `/multi-agent-patterns:build-verify`. Q1 (tests in the sandbox) is settled in its first calibration run (stdlib `eval_tests/` as the quality plan recommends).

@@ -1,6 +1,6 @@
 # M4 trigger eval: does the model consider the patterns when the user does not name them?
 
-Status: **measured on 2026-12-03.** The calibration was frozen at commit `1e7efdf`, and the held-out half passes the gate on both models with `skill+rule` (milestone `m4-trigger.md`, item 3).
+Status: **measured on 2026-12-03.** The calibration was frozen at commit `b7f3f8c`, and the held-out half passes the gate on both models with `skill+rule` (milestone `m4-trigger.md`, item 3).
 Decision under test: `docs/research/m4-trigger-sota.md` `<decisions>` point 4, and ADR-0011.
 
 ## Why not `claude plugin eval`
@@ -22,7 +22,7 @@ Decision under test: `docs/research/m4-trigger-sota.md` `<decisions>` point 4, a
 
 ## Harness
 `scripts/trigger_eval.py run|score`, the stop hook `scripts/trigger_eval_stop.py`, and tests in `scripts/tests/test_trigger_eval.py` (in CI).
-- `run` refuses to start if any held-out prompt differs from commit `01b05ec` (`check_frozen`).
+- `run` refuses to start if any held-out prompt differs from commit `794a0ef` (`check_frozen`).
 - Each session runs with `--setting-sources project,local`, so the user's enabled plugins and user settings stay out and only the arm's plugin copy loads. It also passes `--allowedTools Skill`, so the recommender can run.
 
 Pilot (1 prompt, 1 run, both models), run from the repo root in Fernando's terminal:
@@ -139,22 +139,22 @@ No prompt changed in these rounds. The skill's `description` is left alone: tuni
 | `single-agent` applies only when no criterion is met; it is no longer a first-match silence rule or a tie-break. The tree order is now review, council, best-of-n, verify, lanes, single-agent | SKILL.md tree | The silence branch ran first and swallowed I3 and I4 |
 | Write the PATTERN line after at most 3 reads | SKILL.md | N3-3 and N4-3 explored up to the stop cap and never wrote PATTERN (malformed) |
 
-**After**, dev, 3 runs, every run after commit `5786e00` unless marked:
+**After**, dev, 3 runs, every run after commit `51bf4c4` unless marked:
 
 | Arm | Model | Indirect pass | Near-miss fired | Near-miss `false_rec` |
 |---|---|---|---|---|
 | `skill+rule` | Sonnet | 14/15 | 0/15 | 0 |
 | `skill+rule` | Opus | 14/15 | 1/15 (recommended single-agent) | 0 |
 | `skill-only` | Opus | fired 0/15 | — | — |
-| `skill-only` | Sonnet | fired 0/15, **round 0 run, before `5786e00`**, not repeated | — | — |
+| `skill-only` | Sonnet | fired 0/15, **round 0 run, before `51bf4c4`**, not repeated | — | — |
 
 The gate passes on both models for `skill+rule`.
 
 ### Calibration ended, 2026-12-03
-The skill (`SKILL.md`), the session rule (`RULE`) and the thresholds (`INDIRECT_MIN_FIRE` 0.5, `NEAR_MISS_MAX_FALSE` 0.10) are frozen as of commit `5786e00`. `scripts/trigger_eval.py` pins their SHA-256 in `CALIBRATION_SHA256`. `run` refuses any held-out prompt if one of them changed (`check_calibration`, tested in `CalibrationLockTest`). Dev prompts stay open. No further tuning happens before the held-out measurement.
+The skill (`SKILL.md`), the session rule (`RULE`) and the thresholds (`INDIRECT_MIN_FIRE` 0.5, `NEAR_MISS_MAX_FALSE` 0.10) are frozen as of commit `51bf4c4`. `scripts/trigger_eval.py` pins their SHA-256 in `CALIBRATION_SHA256`. `run` refuses any held-out prompt if one of them changed (`check_calibration`, tested in `CalibrationLockTest`). Dev prompts stay open. No further tuning happens before the held-out measurement.
 
 ## Results
-Held-out half, measured with the calibration frozen at commit `1e7efdf`: 15 prompts × 3 runs per arm and model. Rates come from `scripts/trigger_eval.py score --split held-out`.
+Held-out half, measured with the calibration frozen at commit `b7f3f8c`: 15 prompts × 3 runs per arm and model. Rates come from `scripts/trigger_eval.py score --split held-out`.
 
 ### Answer to M4's question
 **Yes, with the session rule.**
@@ -177,10 +177,10 @@ These numbers were used to calibrate, so they are not the measurement.
 
 | Arm | Model | Direct pass | Indirect pass | Near-miss `false_rec` | Note |
 |---|---|---|---|---|---|
-| `skill+rule` | Sonnet | 8/9 | 14/15 | 0 | after `5786e00` |
-| `skill+rule` | Opus | 8/9 | 14/15 | 0 | after `5786e00` |
-| `skill-only` | Sonnet | 9/9 | 0/15 | 0 | round 0, before `5786e00` |
-| `skill-only` | Opus | 9/9 | 0/15 | 0 | after `5786e00` |
+| `skill+rule` | Sonnet | 8/9 | 14/15 | 0 | after `51bf4c4` |
+| `skill+rule` | Opus | 8/9 | 14/15 | 0 | after `51bf4c4` |
+| `skill-only` | Sonnet | 9/9 | 0/15 | 0 | round 0, before `51bf4c4` |
+| `skill-only` | Opus | 9/9 | 0/15 | 0 | after `51bf4c4` |
 
 ### Finding: the session rule delays direct launches of parallel lanes
 When the user named the pattern, `skill+rule` loaded the pattern skill less often than `skill-only`.
