@@ -87,7 +87,7 @@ Each guarantee with the test that exercises it in the positive and in the negati
 End to end: `review-mechanics` (ADR-0009). Its graders are positive only: `workflow-launched` (R19), `result-arrived` bound to the launch's `tool_use_id` (R1 did not refuse, R11), `run-opened` (R15). The `verdict-line` grader is written by the agent and covers no guarantee.
 
 **Not guaranteed.**
-- **A severity downgrade cannot loosen the verdict.** R6 takes the less severe rating, so a verifier can confirm a blocker or major as a nit, and that **can produce an APPROVE**. R9 covers the hook's coercion of the verdict, not severities. `finder_severity` and `verifier_severity` are kept so the frequency can be measured before deciding whether the design changes (tracked in [#15](https://github.com/f3r21/multi-agent-patterns/issues/15)).
+- **A severity downgrade cannot loosen the verdict.** R6 takes the less severe rating, so a verifier can confirm a blocker or major as a nit, and that **can produce an APPROVE**. R9 covers the hook's coercion of the verdict, not severities. `finder_severity` and `verifier_severity` are kept so the frequency can be measured before deciding whether the design changes (tracked in [#1](https://github.com/f3r21/multi-agent-patterns/issues/1)).
 - **Read-only reviewers.** R20 is frontmatter enforced by the harness. Reviewers and verifiers keep Bash, so they can still write.
 - **A review that cannot be forged.** The stored `run.review` is not cross-checked against the workflow journal, unlike the Pattern 1 PASS (*Known gaps*).
 - **That specialists run only through the workflow.** They can be spawned with `Agent` directly, without any of the guarantees above (*Known gaps*).

@@ -1,4 +1,4 @@
-"""Every schema the workflows pass to agent() is free of length caps (the bug class behind PR #11).
+"""Every schema the workflows pass to agent() is free of length caps (the bug class behind PR #11 of the earlier repository).
 
 The harness validates schema constraints itself: an over-long answer is retried and then the call
 throws after 5 retries, so a cap in a schema kills the agent instead of clipping its output (ADR-0004,

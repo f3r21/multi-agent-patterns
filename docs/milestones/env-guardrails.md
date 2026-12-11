@@ -26,7 +26,7 @@ is rebased on master after this PR merges.
 - `claude plugin validate` stays local unless the CLI installs cleanly in CI. If it does not, say so.
 - Done when: the suite passes locally, and Fernando sees the job green on the PR.
 
-## 2. Mechanical check on workflow schemas (the bug class behind PR #11)
+## 2. Mechanical check on workflow schemas (the bug class behind PR #11 of the earlier repository)
 - New test `plugin/hooks/tests/test_workflow_schemas.py`. It loads every `plugin/workflows/*.js`
   under Node the way the existing workflow tests do, collects every schema passed to `agent()` (or
   parses the schema objects statically if that is simpler and reliable), and fails on:

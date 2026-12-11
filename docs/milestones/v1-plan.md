@@ -52,7 +52,7 @@ WITH only (`--ablation none`), `runs: 3`, each existing quality case with its pr
 6. Later: Anthropic's directory, after the pre-submission checklist and the component-support table (hooks and agent teams are Claude Code only).
 
 ## v1.1 (after publishing)
-Governance (REGISTRY, CHANGELOG, FEEDBACK, fleet skill), usage metrics, dogfooding the 7 patterns in arxiv-digest, D6 fix, issue #15 measurement, fixture regeneration docs, CI eval with workload identity federation (GitHub Actions).
+Governance (REGISTRY, CHANGELOG, FEEDBACK, fleet skill), usage metrics, dogfooding the 7 patterns in arxiv-digest, D6 fix, issue #1 measurement, fixture regeneration docs, CI eval with workload identity federation (GitHub Actions).
 
 ## Budget
 Phases 1–4: about USD 25–40, within one or two monthly credit cycles. Each measuring run waits for Fernando's approval of its cost.
