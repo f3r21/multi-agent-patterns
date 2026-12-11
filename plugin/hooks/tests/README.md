@@ -13,3 +13,9 @@ The `test_*_workflow.py` files and `test_workflow_schemas.py` run the workflow s
 Where the harness keeps the records of a real workflow run, when a test needs to match them:
 - `<session>/workflows/<wf_run_id>.json`: the workflow record; read it when the `<result>` in the notification is cut.
 - `~/.claude/projects/<project>/<session>/subagents/workflows/<wf_id>/journal.jsonl`: the journal, with each agent's result and its retries.
+
+Known flake (not reproduced): in one restricted sandbox, two worktree-cleanup tests failed
+(`test_best_of_n.py` `test_no_select_marks_the_run_incomplete_on_run_ctl_end_session_end_and_relaunch`,
+`test_lanes.py` `test_unreported_launch_is_cleaned_by_the_next_launch_run_ctl_end_and_session_end`). Both
+pass on macOS with git 2.56, in the working repo and in a fresh clone with an isolated `HOME` and no
+global git config. The cause was not found; CI (Ubuntu) is the reference.
