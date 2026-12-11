@@ -3,7 +3,7 @@ import os
 
 from helpers import S1, HookTestCase, rs
 
-LEAD_END = 'python3 "{}" end --session {}'
+LEAD_END = 'python3 "{}" end --session {}'  # the form without --root, still accepted
 
 
 class EditWriteTest(HookTestCase):
@@ -79,7 +79,43 @@ class BashTest(HookTestCase):
         self.assertExit(self.bash('python3 /tmp/evil/run_ctl.py end --session x'), 2)
 
     def test_teammate_run_ctl_blocked(self):
-        self.assertExit(self.bash(self.end_cmd, teammate=True), 2)
+        r = self.bash(self.end_cmd, teammate=True)
+        self.assertExit(r, 2)
+        self.assertIn("only the lead", r.stderr)
+
+    def test_lead_run_ctl_with_the_hook_given_root_allowed(self):
+        """The command the hooks give names the project root (run_state.run_ctl_command)."""
+        sid = self.run_state()["session_id"]
+        self.assertExit(self.bash(rs.run_ctl_command(self.root, "end", "--session", sid)), 0)
+        self.assertExit(self.bash(rs.run_ctl_command(self.root, "status", "--session", sid)), 0)
+
+    def test_lead_run_ctl_with_another_root_blocked(self):
+        """--root must be the hooks' own root: it cannot point run_ctl at a .team/ planted elsewhere."""
+        sid = self.run_state()["session_id"]
+        for other in (os.path.join(self.root, "textkit"), "/tmp"):
+            with self.subTest(root=other):
+                self.assertExit(self.bash(rs.run_ctl_command(other, "end", "--session", sid)), 2)
+        self.assertExit(self.bash('python3 "{}" --root'.format(rs.RUN_CTL)), 2)
+
+    def test_lead_chained_run_ctl_blocked_with_a_message_naming_the_chaining(self):
+        """P1 run 2: `run_ctl … end; <tests>` was blocked with "only the lead may", shown to the lead."""
+        sid = self.run_state()["session_id"]
+        end = rs.run_ctl_command(self.root, "end", "--session", sid)
+        for chained in (end + "; python3 -m unittest discover -s eval_tests 2>&1 | tail -4",
+                        end + " && echo done", "cd textkit && " + end):
+            with self.subTest(command=chained):
+                r = self.bash(chained)
+                self.assertExit(r, 2)
+                self.assertIn("its own Bash command", r.stderr)
+                self.assertNotIn("only the lead", r.stderr)
+        self.assertIsNotNone(rs.active_run({"session_id": sid, "cwd": self.root}))
+
+    def test_lead_malformed_run_ctl_names_the_expected_form(self):
+        r = self.bash('python3 "{}" finish --session x'.format(rs.RUN_CTL))
+        self.assertExit(r, 2)
+        self.assertIn("exact run_ctl command the hook gave you", r.stderr)
+        self.assertNotIn("only the lead", r.stderr)
+
 
     def note(self, text, kind="question"):
         return self.end_cmd.replace(" end ", " note ") + " --kind {} --text {}".format(kind, text)

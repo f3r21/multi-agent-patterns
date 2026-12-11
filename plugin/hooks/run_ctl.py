@@ -42,7 +42,8 @@ def add_note(run, kind, text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="run_ctl.py")
-    parser.add_argument("--root", help="project root (default: $CLAUDE_PROJECT_DIR or the current dir)")
+    parser.add_argument("--root", help="project root; the commands the hooks give always pass it (default: $CLAUDE_PROJECT_DIR, "
+                                       "else the current dir, which the lead's Bash cd moves)")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_end = sub.add_parser("end", help="mark this session's run as ended")
     p_end.add_argument("--session", required=True)
@@ -81,7 +82,11 @@ def main(argv=None):
                 print(coordinator_status(root, run))
             print(json.dumps(run, indent=2, sort_keys=True))
     except rs.StateError as e:
-        print("run_ctl: {}".format(e), file=sys.stderr)
+        hint = ""
+        if args.root is None and not os.path.exists(rs.run_path(root, args.session)):
+            hint = (" (looked in {}; run the exact command the hook gave you, which passes --root)"
+                    .format(rs.runs_dir(root)))
+        print("run_ctl: {}{}".format(e, hint), file=sys.stderr)
         return 1
     return 0
 

@@ -67,7 +67,8 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
      Keep the run's base commit as `diff_base` for verify and review: they still cover every round.
    - At the cap the hook tells you to stop: go to step 5 and tell the user what is still open.
 5. **Notes.** For anything the user must know or decide, add a note, one line each:
-   `python3 <plugin>/hooks/run_ctl.py note --session <id> --kind question --text "<open question>"`, or
+   take the `run_ctl … end` command the hook gave you, put `note` in place of `end`, and add
+   `--kind question --text "<open question>"`, or
    `--kind answer` for an answer you gave to an earlier question. An open question keeps the status from `SHIP`.
    The text must not contain `; & | < > $(` or backticks.
 6. **Close.** Shut down every teammate (one final message each). End the run with the `run_ctl … end`
