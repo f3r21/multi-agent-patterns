@@ -2,16 +2,23 @@
 """Run the pre-registered dogfooding protocol (docs/milestones/dogfooding.md).
 
     dogfood.py start  --repo PATH --pattern P1 --task "..." [--reason "..."] [--test-cmd "..."] [--replay SHA]
-    dogfood.py blind  PAIR_ID [--pattern-output FILE --solo-output FILE]
+                      [--setup "..."] [--no-launch]
+    dogfood.py blind  PAIR_ID [--no-push] [--a-output FILE --b-output FILE]
     dogfood.py judge  PAIR_ID --correct-a y|n --correct-b y|n --better A|B|tie --why "..." [--real N --false N]
-    dogfood.py close  PAIR_ID [--not-counted "plugin bug: ..."]
+    dogfood.py close  PAIR_ID [--keep A|B|none] [--not-counted "plugin bug: ..."]
     dogfood.py list
     dogfood.py report [--force]
 
-PATTERN runs in the repository's own checkout: the plugin's hooks resolve linked worktrees to the main checkout,
-so a pattern run inside a worktree would hash and gate the wrong tree. SOLO runs in a git worktree at the same
-base commit, with the plugin turned off for that session. P5 (review) is compared to native /code-review: both
-review the same checkout, and their outputs are saved to files and passed to `blind`.
+Each arm runs in its own full clone of the repository ($DOGFOOD_WORK/<pair>/a and /b, default ~/dogfood), on a
+branch named dogfood/<pair>/a or /b; which arm is A comes from a seeded shuffle, so the branch and session names
+say nothing about the arm. Full clones, not worktrees: the plugin's hooks resolve a linked worktree to its main
+checkout, so a pattern run inside a worktree would hash and gate the wrong tree. Your own checkout is never
+touched. `start` launches both arms as background sessions (`claude --bg`, worktree isolation off, the plugin
+turned off for SOLO), which you follow in `claude agents`. `blind` squashes each arm's work into one neutrally
+named commit, pushes both branches to the repository's origin and prints GitHub compare links; the winning
+branch becomes the real pull request and `close` deletes the other branch and both clones. P5 (review) is
+compared to native /code-review: both review the same commit, their outputs are saved to files and passed to
+`blind`, and nothing is pushed.
 
 The log lives outside this public repository ($DOGFOOD_DIR, default ~/.multi-agent-patterns/dogfood): task texts
 come from private repos. Only `report`'s aggregate table is meant to be committed."""
@@ -21,12 +28,18 @@ import json
 import os
 import random
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 
 PLUGIN_ID = "multi-agent-patterns@f3r21-agents"
-SOLO_SETTINGS = json.dumps({"enabledPlugins": {PLUGIN_ID: False}}, separators=(",", ":"))
+# A background session moves into its own worktree before editing unless isolation is off; the clone is the isolation.
+_NO_ISOLATION = {"worktree": {"bgIsolation": "none"}}
+PATTERN_SETTINGS = json.dumps(_NO_ISOLATION, separators=(",", ":"))
+SOLO_SETTINGS = json.dumps(dict(_NO_ISOLATION, enabledPlugins={PLUGIN_ID: False}), separators=(",", ":"))
+# Never part of an arm's result: the plugin's run state would unblind the pair.
+EXCLUDED = (".team", ".claude/worktrees")
 # Pattern -> the typed command that starts it. P6 has no entry point: it is assessed inside P1, P2 and P7 pairs.
 COMMANDS = {
     "P1": "/multi-agent-patterns:build-verify",
@@ -46,6 +59,10 @@ class Error(Exception):
 
 def log_dir():
     return os.environ.get("DOGFOOD_DIR") or os.path.expanduser("~/.multi-agent-patterns/dogfood")
+
+
+def work_dir():
+    return os.environ.get("DOGFOOD_WORK") or os.path.expanduser("~/dogfood")
 
 
 def pair_path(pair_id):
@@ -91,49 +108,104 @@ def order(pair_id):
     return ["PATTERN", "SOLO"] if random.Random(pair_id).random() < 0.5 else ["SOLO", "PATTERN"]
 
 
+def pathspec():
+    return ["--", "."] + [":(exclude){}".format(p) for p in EXCLUDED]
+
+
 def tree_diff(tree, base):
     """The tree's whole change against base, untracked files included, without touching its index."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
         git(tree, "read-tree", base, env=env)
-        git(tree, "add", "-A", env=env)
+        git(tree, "add", "-A", *pathspec(), env=env)
         return git(tree, "diff", "--cached", base, env=env)
+
+
+def branch(pair_id, label):
+    return "dogfood/{}/{}".format(pair_id, label.lower())
+
+
+def arms(pair):
+    """[(label, arm, clone)] in A/B order."""
+    return [(label, arm, os.path.join(pair["work"], label.lower())) for label, arm in zip("AB", pair["order"])]
+
+
+def squash(pair, label, clone):
+    """One commit with a neutral message holds the arm's whole result, so the branch history cannot unblind it."""
+    git(clone, "reset", "-q", "--soft", pair["base"])
+    git(clone, "add", "-A", *pathspec())
+    if git(clone, "diff", "--cached", "--name-only").strip():
+        git(clone, "-c", "user.name=dogfood", "-c", "user.email=dogfood@localhost", "-c", "commit.gpgsign=false",
+            "commit", "-q", "-m", pair["task"].splitlines()[0][:72])
+
+
+def github_slug(url):
+    for prefix in ("git@github.com:", "https://github.com/", "ssh://git@github.com/"):
+        if url.startswith(prefix):
+            slug = url[len(prefix):]
+            return slug[:-4] if slug.endswith(".git") else slug
+    return None
 
 
 # --- commands -------------------------------------------------------------------------------------------------
 
-def start(repo, pattern, task, reason="", test_cmd=None, replay=None):
+def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None):
     if pattern not in COMMANDS:
         raise Error("pattern must be one of {}".format(", ".join(COMMANDS)))
     repo = os.path.realpath(repo)
     if git(repo, "status", "--porcelain").strip():
         raise Error("{} has uncommitted changes: both arms must start from the same commit".format(repo))
-    if replay:
-        base = git(repo, "rev-parse", replay + "^").strip()
-        git(repo, "switch", "--detach", base)
-    else:
-        base = git(repo, "rev-parse", "HEAD").strip()
+    base = git(repo, "rev-parse", (replay + "^") if replay else "HEAD").strip()
+    head = git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    try:
+        origin = git(repo, "remote", "get-url", "origin").strip()
+    except Error:
+        origin = None
+    if origin and not os.path.isabs(origin) and os.path.exists(os.path.join(repo, origin)):
+        origin = os.path.realpath(os.path.join(repo, origin))  # a relative local remote, as seen from the clones
     pair_id = "{}-{}".format(datetime.date.today().isoformat(), base[:7])
-    while os.path.exists(pair_path(pair_id)):
+    while os.path.exists(pair_path(pair_id)) or os.path.exists(os.path.join(work_dir(), pair_id)):
         pair_id += "x"
-    solo = os.path.join(os.path.dirname(repo), "{}-solo-{}".format(os.path.basename(repo), pair_id))
-    if pattern != "P5":
-        git(repo, "worktree", "add", "--detach", solo, base)
     pair = {"id": pair_id, "created": now(), "repo": repo, "base": base, "pattern": pattern, "task": task,
-            "reason": reason, "test_cmd": test_cmd, "replay": replay,
-            "solo_tree": solo if pattern != "P5" else repo, "status": "running"}
+            "reason": reason, "test_cmd": test_cmd, "replay": replay, "origin": origin,
+            "pr_base": None if replay or head == "HEAD" else head,
+            "order": order(pair_id), "work": os.path.join(work_dir(), pair_id), "status": "running"}
+    for label, _, clone in arms(pair):
+        res = subprocess.run(["git", "clone", "-q", "--no-checkout", repo, clone], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise Error("git clone: {}".format(res.stderr.strip()))
+        git(clone, "switch", "-q", "-c", branch(pair_id, label), base)
+        if origin:
+            git(clone, "remote", "set-url", "origin", origin)
+        if setup:
+            res = subprocess.run(setup, shell=True, cwd=clone, capture_output=True, text=True)
+            if res.returncode != 0:
+                raise Error("--setup failed in {}: {}".format(clone, (res.stdout + res.stderr)[-500:]))
     save(pair)
     return pair
 
 
 def commands(pair):
+    """[(label, clone, argv)]: one background session per arm, named only by pair and label."""
     task = pair["task"]
-    if pair["pattern"] == "P5":
-        return [("PATTERN", pair["repo"], 'claude {}'.format(shlex.quote(COMMANDS["P5"]))),
-                ("SOLO (/code-review)", pair["repo"],
-                 "claude --settings {} {}".format(shlex.quote(SOLO_SETTINGS), shlex.quote("/code-review")))]
-    return [("PATTERN", pair["repo"], "claude {}".format(shlex.quote(COMMANDS[pair["pattern"]] + " " + task))),
-            ("SOLO", pair["solo_tree"], "claude --settings {} {}".format(shlex.quote(SOLO_SETTINGS), shlex.quote(task)))]
+    out = []
+    for label, arm, clone in arms(pair):
+        if arm == "PATTERN":
+            settings = PATTERN_SETTINGS
+            prompt = COMMANDS[pair["pattern"]] + ("" if pair["pattern"] == "P5" else " " + task)
+        else:
+            settings = SOLO_SETTINGS
+            prompt = "/code-review" if pair["pattern"] == "P5" else task
+        name = "dogfood-{}-{}".format(pair["id"], label.lower())
+        out.append((label, clone, ["claude", "--bg", "--name", name, "--settings", settings, prompt]))
+    return out
+
+
+def launch(pair):
+    for label, clone, argv in commands(pair):
+        res = subprocess.run(argv, cwd=clone, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise Error("could not launch arm {}: {}".format(label, (res.stdout + res.stderr).strip()[-500:]))
 
 
 def holdout_tests(pair, tree):
@@ -151,28 +223,40 @@ def run_tests(pair, tree):
     return {"exit": res.returncode, "tail": (res.stdout + res.stderr)[-2000:]}
 
 
-def blind(pair_id, pattern_output=None, solo_output=None):
+def blind(pair_id, a_output=None, b_output=None, push=True):
     pair = load(pair_id)
     if pair["status"] != "running":
         raise Error("pair {} is {}, not running".format(pair_id, pair["status"]))
+    folder = os.path.dirname(pair_path(pair_id))
     if pair["pattern"] == "P5":
-        if not (pattern_output and solo_output):
-            raise Error("P5: pass --pattern-output and --solo-output (the two reviews, saved as files)")
+        if not (a_output and b_output):
+            raise Error("P5: pass --a-output and --b-output (the reviews of sessions -a and -b, saved as files)")
         outputs = {}
-        for arm, path in (("PATTERN", pattern_output), ("SOLO", solo_output)):
+        for arm, path in zip(pair["order"], (a_output, b_output)):
             with open(path) as f:
                 outputs[arm] = f.read()
     else:
-        trees = {"PATTERN": pair["repo"], "SOLO": pair["solo_tree"]}
-        outputs = {arm: tree_diff(tree, pair["base"]) for arm, tree in trees.items()}
-        tests = {}
-        for arm, tree in trees.items():
+        outputs, tests, links = {}, {}, {}
+        for label, arm, clone in arms(pair):
+            outputs[arm] = tree_diff(clone, pair["base"])
+            squash(pair, label, clone)
+        if push:
+            if not pair.get("origin"):
+                raise Error("{} has no origin remote: run blind with --no-push".format(pair["repo"]))
+            for label, _, clone in arms(pair):
+                git(clone, "push", "-q", "--force", "origin", "HEAD:refs/heads/" + branch(pair_id, label))
+            slug = github_slug(pair["origin"])
+            if slug:
+                links = {label: "https://github.com/{}/compare/{}...{}".format(slug, pair["base"],
+                                                                             branch(pair_id, label))
+                         for label in "AB"}
+            pair["pushed"] = True
+        pair["links"] = links
+        for _, arm, clone in arms(pair):
             if pair.get("replay"):
-                pair["holdout"] = holdout_tests(pair, tree)
-            tests[arm] = run_tests(pair, tree)
+                pair["holdout"] = holdout_tests(pair, clone)
+            tests[arm] = run_tests(pair, clone)
         pair["tests"] = tests
-    pair["order"] = order(pair_id)
-    folder = os.path.dirname(pair_path(pair_id))
     for label, arm in zip("AB", pair["order"]):
         with open(os.path.join(folder, "{}.txt".format(label)), "w") as f:
             f.write(outputs[arm])
@@ -199,16 +283,37 @@ def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None):
     return pair
 
 
-def close(pair_id, not_counted=None):
+def winner_label(pair):
+    """The label whose branch becomes the pull request: the arm that won the pair, none on a tie."""
+    result = outcome(pair)
+    if result == "tie":
+        return None
+    arm = "PATTERN" if result == "win" else "SOLO"
+    return "AB"[pair["order"].index(arm)]
+
+
+def close(pair_id, not_counted=None, keep=None):
     pair = load(pair_id)
     if pair["status"] != "judged" and not not_counted:
         raise Error("pair {} is {}: judge it first, or pass --not-counted with the reason".format(
             pair_id, pair["status"]))
-    if pair["solo_tree"] != pair["repo"] and os.path.isdir(pair["solo_tree"]):
-        git(pair["repo"], "worktree", "remove", "--force", pair["solo_tree"])
+    if keep is None:
+        keep = winner_label(pair) if pair["status"] == "judged" else None
+    elif keep == "none":
+        keep = None
+    if pair.get("pushed"):
+        for label, _, clone in arms(pair):
+            if label != keep:
+                git(clone, "push", "-q", "origin", "--delete", branch(pair_id, label))
+    for label, _, clone in arms(pair):
+        if os.path.isdir(clone) and (pair.get("pushed") or pair["pattern"] == "P5" or label != keep):
+            shutil.rmtree(clone)
+    if os.path.isdir(pair.get("work", "")) and not os.listdir(pair["work"]):
+        os.rmdir(pair["work"])
     pair["status"] = "not-counted" if not_counted else "closed"
     if not_counted:
         pair["not_counted"] = not_counted
+    pair["kept"] = keep
     pair["closed"] = now()
     save(pair)
     return pair
@@ -276,10 +381,13 @@ def main(argv=None):
     s.add_argument("--reason", default="")
     s.add_argument("--test-cmd")
     s.add_argument("--replay", help="commit to replay: both arms start at its parent; its test files are held out")
+    s.add_argument("--setup", help="command run in each clone before the arms start (e.g. installing dependencies)")
+    s.add_argument("--no-launch", action="store_true", help="print the two commands instead of launching them")
     b = sub.add_parser("blind")
     b.add_argument("pair_id")
-    b.add_argument("--pattern-output")
-    b.add_argument("--solo-output")
+    b.add_argument("--no-push", action="store_true", help="keep both branches local")
+    b.add_argument("--a-output", help="P5: the review written by session -a, saved as a file")
+    b.add_argument("--b-output", help="P5: the review written by session -b, saved as a file")
     j = sub.add_parser("judge")
     j.add_argument("pair_id")
     j.add_argument("--correct-a", required=True)
@@ -290,6 +398,7 @@ def main(argv=None):
     j.add_argument("--false", type=int)
     c = sub.add_parser("close")
     c.add_argument("pair_id")
+    c.add_argument("--keep", choices=["A", "B", "none"], help="branch to keep (default: the pair's winner)")
     c.add_argument("--not-counted")
     sub.add_parser("list")
     r = sub.add_parser("report")
@@ -297,19 +406,31 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "start":
-            pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay)
-            print("Pair {} started at {}. Run both arms now, in two terminals:\n".format(pair["id"], pair["base"][:7]))
-            for arm, cwd, cmd in commands(pair):
-                print("{}:\n  cd {} && {}\n".format(arm, shlex.quote(cwd), cmd))
-            print("When both are done: dogfood.py blind {}".format(pair["id"]))
+            pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay, a.setup)
+            print("Pair {} started at {} in {}.".format(pair["id"], pair["base"][:7], pair["work"]))
+            if a.no_launch:
+                print("Launch both arms now:\n")
+                for label, clone, argv in commands(pair):
+                    print("{}:\n  cd {} && {}\n".format(label, shlex.quote(clone), shlex.join(argv)))
+            else:
+                launch(pair)
+                print("Both arms are running in the background as dogfood-{0}-a and dogfood-{0}-b. Follow them with "
+                      "`claude agents`; attach to one only to answer it.".format(pair["id"]))
+            if pair["pattern"] == "P5":
+                print("P5: save each session's review to a file, then: dogfood.py blind {} --a-output FILE "
+                      "--b-output FILE".format(pair["id"]))
+            else:
+                print("When both are done: dogfood.py blind {}".format(pair["id"]))
         elif a.cmd == "blind":
-            pair, folder = blind(a.pair_id, a.pattern_output, a.solo_output)
-            print("Compare {0}/A.txt and {0}/B.txt, then:\n  dogfood.py judge {1} --correct-a y|n --correct-b y|n "
-                  "--better A|B|tie --why \"...\"".format(folder, a.pair_id))
+            pair, folder = blind(a.pair_id, a.a_output, a.b_output, push=not a.no_push)
+            for label, link in sorted((pair.get("links") or {}).items()):
+                print("{}: {}".format(label, link))
+            print("Compare A and B ({0}/A.txt and {0}/B.txt hold the same diffs), then:\n  dogfood.py judge {1} "
+                  "--correct-a y|n --correct-b y|n --better A|B|tie --why \"...\"".format(folder, a.pair_id))
             if pair["pattern"] == "P5":
                 print("P5: --better names the review with more real findings that the other one missed; "
                       "--correct-* says whether each review is free of false blockers.")
-            if pair.get("tests"):
+            if any((pair.get("tests") or {}).values()):
                 print("Tests ran on both arms; their results stay hidden until you judge.")
         elif a.cmd == "judge":
             pair = judge(a.pair_id, a.correct_a, a.correct_b, a.better, a.why, a.real, a.false)
@@ -317,9 +438,18 @@ def main(argv=None):
             for arm, t in (pair.get("tests") or {}).items():
                 if t:
                     print("{} tests: exit {}".format(arm, t["exit"]))
-            print("Close it with: dogfood.py close {}".format(a.pair_id))
+            win = winner_label(pair)
+            if pair["pattern"] != "P5" and win and pair.get("pushed") and pair.get("pr_base"):
+                print("Branch {} won. Open it as the pull request:".format(win))
+                print("  gh pr create --repo {} --base {} --head {}".format(
+                    github_slug(pair["origin"]) or pair["origin"], pair["pr_base"], branch(pair["id"], win)))
+            elif pair["pattern"] != "P5" and not win:
+                print("Tie: pick the branch to keep with close --keep A|B (or none).")
+            print("Close it with: dogfood.py close {} (deletes the other branch and the clones)".format(a.pair_id))
         elif a.cmd == "close":
-            print("Pair {} {}.".format(a.pair_id, close(a.pair_id, a.not_counted)["status"]))
+            pair = close(a.pair_id, a.not_counted, a.keep)
+            print("Pair {} {}.".format(a.pair_id, pair["status"]) + (
+                " Kept branch {}.".format(branch(pair["id"], pair["kept"])) if pair.get("kept") else ""))
         elif a.cmd == "list":
             for p in all_pairs():
                 print("{id}  {pattern}  {status}".format(**p))

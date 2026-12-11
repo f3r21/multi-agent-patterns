@@ -25,10 +25,18 @@ eligible tasks a week, so real use is the main source.
 
 | Arm | Setup |
 |---|---|
-| PATTERN | The repo's checkout, plugin enabled, the pattern invoked by its slash command, chosen before the run |
-| SOLO | A git worktree at the same base commit; same model, effort and task text, without the slash command; the plugin turned off for that session with `--settings '{"enabledPlugins":{"multi-agent-patterns@f3r21-agents":false}}'` |
+| PATTERN | Its own full clone of the repo at the base commit, plugin enabled, the pattern invoked by its slash command, chosen before the run |
+| SOLO | Its own full clone at the same base commit; same model, effort and task text, without the slash command; the plugin turned off for that session with `--settings '{"enabledPlugins":{"multi-agent-patterns@f3r21-agents":false}}'` |
 
-Both arms start from the same commit and run at the same time. Neither arm sees the other's work.
+Both arms start from the same commit and run at the same time, as background sessions (`claude --bg`, with
+worktree isolation off: the clone is the isolation). Neither arm sees the other's work, and Fernando's own checkout
+is not touched. Each arm works on a branch named `dogfood/<pair>/a` or `/b`; which arm is A is a seeded shuffle, so
+branch and session names do not reveal the arm. Full clones, not worktrees: the plugin's hooks resolve a linked
+worktree to its main checkout, so a pattern run in a worktree would hash and gate the wrong tree.
+
+> **Note (2026-12-11, before the first pair).** The arms first ran in the real checkout (PATTERN) and a worktree
+> (SOLO), in two terminals. Changed the same day, with Fernando, to one clone per arm, background sessions, and
+> blind branches pushed to GitHub; no pair had been run.
 
 Pattern 5 is compared to native `/code-review` instead of SOLO: both review the same diff. Pattern 6 (verbatim
 handoff) has no standalone entry point; it is assessed from the handoff gate's events inside P1, P2 and P7 pairs
@@ -53,12 +61,15 @@ Up to 2 replay pairs per pattern, from Fernando's own repositories:
 Automatic (from `.team/runs/history/`, the session transcripts and git): pattern, base commit, verdicts and
 findings, tokens, wall time, files changed, test results of both arms.
 
-By Fernando, blind: the two diffs are shown as A and B in a seeded random order. Before unblinding he records:
+By Fernando, blind: the two results are shown as A and B in a seeded random order. Each arm's work is squashed
+into one commit with the task as its message (the plugin's `.team/` run state left out), both branches are pushed to
+the repository's origin, and he compares them with GitHub's compare view. Before unblinding he records:
 1. Is each one correct? (tests plus his own check)
 2. Which is better: A, B or tie, and why in one line.
 3. For P1 and P5: each verifier or reviewer finding marked real or false.
 
-Then the pair is unblinded and the record closed. A pair whose PATTERN arm broke because of a plugin bug is logged
+Then the pair is unblinded and the record closed. The winning branch becomes the real pull request; the other
+branch and both clones are deleted (on a tie, Fernando keeps one or neither). A pair whose PATTERN arm broke because of a plugin bug is logged
 as a bug (opened as an issue), fixed, and not counted; the task may be run again.
 
 The per-pair log lives outside this public repository (task texts come from private repos). Only the aggregate
@@ -94,5 +105,6 @@ counts.
 
 ## Tooling (built after this file is approved)
 
-`scripts/dogfood.py`: `start` (worktree, SOLO command, pair id), `blind` (A/B export), `judge` (records the
-blind answers), `report` (aggregate table at the close).
+`scripts/dogfood.py`: `start` (two clones, blind branches, both background sessions launched), `blind` (squash,
+push, compare links, A/B export), `judge` (records the blind answers, prints the winner's `gh pr create`), `close`
+(deletes the losing branch and the clones), `report` (aggregate table at the close).
