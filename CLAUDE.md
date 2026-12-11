@@ -9,6 +9,7 @@ Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing
 
 ## Working rules
 - Fernando runs `gh` and evals. Every eval command you hand him carries `--no-publish` and the right `--allow-tools`.
+- A PR that changes `plugin/` (except `plugin/evals/` and `plugin/hooks/tests/`) raises `version` in `plugin/.claude-plugin/plugin.json`: patch for a fix, minor for a feature. Installs from the marketplace update only on a new version; CI enforces it (`scripts/check_version_bump.py`).
 - PRs: `gh pr create --title "..." --body-file plugin/evals/results/<name>.md`; that file is gitignored, never committed.
 - Milestone kickoffs live in `docs/milestones/<name>.md`: read the file named in the prompt.
 - `.claude/settings.json` permissions are changed only by Fernando, by hand (agents are denied edits to it).

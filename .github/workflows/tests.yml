@@ -30,3 +30,6 @@ jobs:
         run: python3 -m unittest discover -s plugin/hooks/tests
       - name: Eval script tests
         run: python3 -m unittest discover -s scripts/tests
+      - name: Plugin version raised when plugin/ changes
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_version_bump.py "${{ github.event.pull_request.base.sha }}"
