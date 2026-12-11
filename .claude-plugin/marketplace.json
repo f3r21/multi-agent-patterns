@@ -1,0 +1,14 @@
+{
+  "name": "f3r21-agents",
+  "description": "Claude Code plugins by Fernando Ramírez Arredondo",
+  "owner": {
+    "name": "Fernando Ramírez Arredondo"
+  },
+  "plugins": [
+    {
+      "name": "multi-agent-patterns",
+      "source": "./plugin",
+      "description": "Seven research-backed multi-agent patterns for Claude Code, enforced with hooks."
+    }
+  ]
+}
