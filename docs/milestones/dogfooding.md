@@ -1,0 +1,98 @@
+# Dogfooding protocol (pre-registered)
+
+Written 2026-12-11, before any dogfooding run. Decided with Fernando the same day: real use comes first,
+every eligible task is run as a pair against a single-agent baseline, historical tasks are replayed for volume,
+and the results may change the when-to-use guide, the recommender's defaults, and whether a pattern is opt-in.
+No pattern is deleted on these results. Any change to this file after the first pair is recorded as a dated
+amendment, and pairs run before it keep the rules they were run under.
+
+## Why pairs
+
+A judgment of "what would have slipped through" made after seeing a pattern's output has no counterfactual, and
+self-assessment of AI help is unreliable: in METR's 2025 randomized trial, experienced developers believed AI
+made them about 20% faster when it made them 19% slower
+([METR](https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/)). So each task is done twice,
+with and without the pattern, and the two results are compared blind.
+
+## Eligible tasks
+
+A task is eligible when, before starting, Fernando judges it hard or underspecified: it spans several files or
+modules, has an unclear spec or decisions the agent must make, or has failed once with a single agent. Small,
+clear tasks are not eligible (TeamBench §3.4: teams lose on the easier quintiles). Fernando reports more than five
+eligible tasks a week, so real use is the main source.
+
+## Arms
+
+| Arm | Setup |
+|---|---|
+| PATTERN | The repo's checkout, plugin enabled, the pattern invoked by its slash command, chosen before the run |
+| SOLO | A git worktree at the same base commit; same model, effort and task text, without the slash command; the plugin turned off for that session with `--settings '{"enabledPlugins":{"multi-agent-patterns@f3r21-agents":false}}'` |
+
+Both arms start from the same commit and run at the same time. Neither arm sees the other's work.
+
+Pattern 5 is compared to native `/code-review` instead of SOLO: both review the same diff. Pattern 6 (verbatim
+handoff) has no standalone entry point; it is assessed from the handoff gate's events inside P1, P2 and P7 pairs
+(each block: was the dropped constraint real?).
+
+## Assignment
+
+Fernando picks the pattern for each task from the recommender's suggestion or his own judgment, before running,
+and records the reason in one line. Quota: at least 5 pairs each for P1, P2, P3, P4, P5 and P7. When a pattern is
+behind its quota and the task fits it, it takes priority.
+
+## Replay (complement)
+
+Up to 2 replay pairs per pattern, from Fernando's own repositories:
+- A commit qualifies if it fixed a bug or added a feature, touches at least two files, and has tests in the
+  commit or can be checked by tests written before the run.
+- The task text is written from the commit message or its issue before either arm runs.
+- Both arms start at the commit's parent. The commit's own tests are held out from both arms and decide pass/fail.
+
+## What is recorded per pair
+
+Automatic (from `.team/runs/history/`, the session transcripts and git): pattern, base commit, verdicts and
+findings, tokens, wall time, files changed, test results of both arms.
+
+By Fernando, blind: the two diffs are shown as A and B in a seeded random order. Before unblinding he records:
+1. Is each one correct? (tests plus his own check)
+2. Which is better: A, B or tie, and why in one line.
+3. For P1 and P5: each verifier or reviewer finding marked real or false.
+
+Then the pair is unblinded and the record closed. A pair whose PATTERN arm broke because of a plugin bug is logged
+as a bug (opened as an issue), fixed, and not counted; the task may be run again.
+
+The per-pair log lives outside this public repository (task texts come from private repos). Only the aggregate
+table is committed at the end.
+
+## Window and stopping
+
+The window closes three weeks after the first pair, or when every pattern has its quota, whichever comes first.
+Nobody computes per-pattern totals before the window closes; per-pair judgments are recorded and left alone.
+
+## Decision rules (per pattern, at the close)
+
+A **win** is a pair where the PATTERN result was preferred blind, or was correct when SOLO's was not. A **loss** is the
+reverse. With fewer than 5 counted pairs, the pattern gets no decision ("insufficient data").
+
+| Result | Change |
+|---|---|
+| wins − losses ≥ 2, including at least one pair where SOLO was incorrect | The recommender suggests the pattern for the task kinds where it won; the guide says so |
+| wins ≤ losses | The pattern becomes opt-in: the recommender never suggests it; its slash command still works |
+| otherwise | Guide only ("no clear difference"); recommender unchanged |
+
+For P5 against `/code-review`: if P5's real findings that `/code-review` missed are not more than the reverse,
+P5 becomes opt-in and the guide points to `/code-review`.
+
+With 5 pairs these are defaults, not claims of effect: each decision is reversible and the guide reports the raw
+counts.
+
+## Not in this round
+
+- A third arm, SOLO plus a one-line "test before you finish" instruction (arXiv 2611.33893 found it recovers most
+  of the multi-agent gain). Worth a later round if P1 wins.
+- Cost as a decision input: recorded, not used (Fernando's priority is quality).
+
+## Tooling (built after this file is approved)
+
+`scripts/dogfood.py`: `start` (worktree, SOLO command, pair id), `blind` (A/B export), `judge` (records the
+blind answers), `report` (aggregate table at the close).
