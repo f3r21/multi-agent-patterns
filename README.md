@@ -61,12 +61,20 @@ in LLM judges) is summarized in [SCOPE.md §3](SCOPE.md#3-state-of-the-art-that-
 Requirements: Claude Code (developed against 2.1.33x), git, Python 3 on macOS or Linux. Node is only
 needed to run the workflow unit tests.
 
+Install from this repository's marketplace:
+
+```bash
+claude plugin marketplace add f3r21/multi-agent-patterns
+claude plugin install multi-agent-patterns@f3r21-plugins
+```
+
+Or, in a session: `/plugin install multi-agent-patterns --marketplace f3r21/multi-agent-patterns`.
+
+To work on the plugin itself, load it from a clone instead:
+
 ```bash
 git clone https://github.com/f3r21/multi-agent-patterns.git
-cd multi-agent-patterns
-claude plugin validate ./plugin --strict
-
-# Start Claude Code in the git project where you want to use the patterns:
+claude plugin validate ./multi-agent-patterns/plugin --strict
 cd /path/to/your/project
 claude --plugin-dir /path/to/multi-agent-patterns/plugin
 ```
@@ -134,6 +142,7 @@ clean committed tree. It reads its API key from the macOS Keychain, so it is mac
 
 ```text
 plugin/            the shipped plugin: agents/, skills/, workflows/, hooks/, evals/
+.claude-plugin/    marketplace.json: this repository is also the f3r21-plugins marketplace
 docs/adr/          one decision record per pattern, plus harness and release decisions
 docs/research/     experiment write-ups (teams-lab, spikes, trigger eval)
 docs/milestones/   milestone plans and the v1 pause notes
