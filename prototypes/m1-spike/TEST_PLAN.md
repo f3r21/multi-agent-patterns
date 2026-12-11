@@ -1,73 +1,73 @@
-# m1-spike: las 3 preguntas que bloquean M1 (ADR-0001 y ADR-0008)
+# m1-spike: the 3 questions that block M1 (ADR-0001 and ADR-0008)
 
-1. **Q1:** ¿`PreToolUse` se dispara con el tool `Skill`? ¿Qué campo trae el nombre de la skill?
-2. **Q2:** ¿`/resume` conserva el `session_id` cuando la sesión murió de verdad (`kill -9`, no `/exit`)? ¿Qué trae `SessionStart`?
-3. **Q3:** ¿Qué evento y qué payload traen el resultado final de un workflow en background?
+1. **Q1:** does `PreToolUse` fire for the `Skill` tool? Which field carries the skill name?
+2. **Q2:** does `/resume` keep the `session_id` when the session really died (`kill -9`, not `/exit`)? What does `SessionStart` carry?
+3. **Q3:** which event and which payload carry the final result of a background workflow?
 
-El kit es un plugin desechable (`spike-plugin/`). Su único hook (`log_payload.py`) registra **todos** los eventos (32, todos menos `WorktreeCreate`/`WorktreeRemove`) en `logs/<evento>.jsonl` + `logs/all.jsonl` con `_ts`. **No bloquea nada:** siempre sale con exit 0 y no imprime nada en stdout.
-Los `logs/*.jsonl` están en `.gitignore`. Solo se commitea el resumen anonimizado.
+The kit is a throwaway plugin (`spike-plugin/`). Its only hook (`log_payload.py`) logs **all** events (32, all except `WorktreeCreate`/`WorktreeRemove`) to `logs/<event>.jsonl` + `logs/all.jsonl` with `_ts`. **It blocks nothing:** it always exits with exit 0 and prints nothing to stdout.
+The `logs/*.jsonl` files are in `.gitignore`. Only the anonymized summary is committed.
 
-## Setup (una vez)
+## Setup (once)
 
 ```bash
 mkdir -p ~/Downloads/m1-spike-run && cd ~/Downloads/m1-spike-run
 git init -q && echo hi > a.txt && git add -A && git commit -qm base
 export SPIKE=~/Developer/multi-agent-patterns/prototypes/m1-spike
-SPIKE_LOG_DIR=$SPIKE/logs claude --plugin-dir $SPIKE/spike-plugin     # interactivo, NO -p
+SPIKE_LOG_DIR=$SPIKE/logs claude --plugin-dir $SPIKE/spike-plugin     # interactive, NOT -p
 ```
-- Acepta la confianza de la carpeta. Corre `/hooks` y confirma que aparecen los eventos del plugin (PreToolUse, SessionStart, SubagentStop, etc.).
-- Anota el `session_id`: en otra terminal, `tail -1 $SPIKE/logs/SessionStart.jsonl`.
-- Corre las pruebas en orden y en la misma sesión. **T3 va al final** porque mata la sesión.
+- Accept folder trust. Run `/hooks` and confirm that the plugin's events appear (PreToolUse, SessionStart, SubagentStop, etc.).
+- Note the `session_id`: in another terminal, `tail -1 $SPIKE/logs/SessionStart.jsonl`.
+- Run the tests in order and in the same session. **T3 goes last** because it kills the session.
 
 ---
 
 ## T1: Skill (Q1)
 
-T1a (la invoca el modelo):
+T1a (the model invokes it):
 ```
 Use the spike-hello skill with argument "alpha". Do nothing else.
 ```
-T1b (la escribes tú, como slash command):
+T1b (you type it, as a slash command):
 ```
 /spike-plugin:spike-hello beta
 ```
-**Qué observar:** la respuesta debería contener `SKILL_BODY_MARKER_Q1`. En `logs/PreToolUse.jsonl`, ¿hay alguna entrada con `tool_name: "Skill"`? ¿Qué clave de `tool_input` trae el nombre y qué valor exacto tiene (`spike-hello` o `spike-plugin:spike-hello`)? ¿T1b pasa por el tool `Skill` o solo aparece en `UserPromptExpansion`/`UserPromptSubmit`?
+**What to observe:** the response should contain `SKILL_BODY_MARKER_Q1`. In `logs/PreToolUse.jsonl`, is there any entry with `tool_name: "Skill"`? Which `tool_input` key carries the name and what exact value does it have (`spike-hello` or `spike-plugin:spike-hello`)? Does T1b go through the `Skill` tool or does it only appear in `UserPromptExpansion`/`UserPromptSubmit`?
 
-## T2: Workflow en background (Q3)
+## T2: Background workflow (Q3)
 
 ```
 Run the workflow spike-plugin:spike-verify. Do not wait actively; when it finishes, tell me its exact return value.
 ```
-Cuando llegue el aviso de que terminó, manda un solo seguimiento:
+When the notice that it finished arrives, send a single follow-up:
 ```
 What did the workflow return?
 ```
-Si el workflow con nombre no aparece (T2b), usa este prompt en su lugar:
+If the named workflow does not appear (T2b), use this prompt instead:
 ```
 Use a workflow with an inline script: one agent() with schema {verdict: "PASS"|"FAIL", marker: string} that runs `git status --porcelain` read-only and sets marker to SUBAGENT_MARKER_Q3; the script returns {verdict, subagent_marker, wf_marker: "WF_RETURN_MARKER_Q3"}. Tell me the exact return value when it finishes.
 ```
-**Qué observar:** el script devuelve `WF_RETURN_MARKER_Q3`, un marcador que el subagente nunca ve. Cualquier payload que lo contenga trae el resultado final. Revisa:
-- ¿`PostToolUse` (tool `Workflow`) se dispara al lanzar el workflow? ¿Qué hay en su `tool_response`?
-- ¿Qué eventos posteriores contienen el marcador? Los candidatos son `SubagentStop` (`last_assistant_message`), `Notification`, `UserPromptSubmit`, `MessageDisplay` y `PostToolUse` de otro tool.
-- Comando rápido: `grep -l WF_RETURN_MARKER_Q3 $SPIKE/logs/*.jsonl`
+**What to observe:** the script returns `WF_RETURN_MARKER_Q3`, a marker the subagent never sees. Any payload that contains it carries the final result. Check:
+- Does `PostToolUse` (tool `Workflow`) fire when the workflow is launched? What is in its `tool_response`?
+- Which later events contain the marker? The candidates are `SubagentStop` (`last_assistant_message`), `Notification`, `UserPromptSubmit`, `MessageDisplay` and `PostToolUse` of another tool.
+- Quick command: `grep -l WF_RETURN_MARKER_Q3 $SPIKE/logs/*.jsonl`
 
-## T3: /resume tras matar el proceso (Q2)
+## T3: /resume after killing the process (Q2)
 
-1. En la sesión, ubica el PID de Claude. **No uses `$PPID` a ciegas:**
+1. In the session, find Claude's PID. **Do not use `$PPID` blindly:**
    ```
    ! ps -o pid,ppid,command -p $PPID
    ```
-   Si la columna `command` **no** es el proceso `claude`, en otra terminal corre:
+   If the `command` column is **not** the `claude` process, in another terminal run:
    ```bash
    pgrep -fl "claude --plugin-dir"
    ```
-   **Confirma que el PID que vas a matar corresponde a `claude --plugin-dir …` antes de seguir.** Si hay más de uno, para y avísame.
-2. En la sesión:
+   **Confirm that the PID you are going to kill belongs to `claude --plugin-dir …` before continuing.** If there is more than one, stop and let me know.
+2. In the session:
    ```
    Remember the word ZEBRA-Q2.
    ```
-3. En otra terminal: `kill -9 <PID>`. Comprueba que murió con `ps -p <PID>` (no debe listar nada).
-4. Reabre en la misma carpeta, con el `session_id` que anotaste:
+3. In another terminal: `kill -9 <PID>`. Check that it died with `ps -p <PID>` (it must list nothing).
+4. Reopen in the same folder, with the `session_id` you noted:
    ```bash
    cd ~/Downloads/m1-spike-run
    SPIKE_LOG_DIR=$SPIKE/logs claude --plugin-dir $SPIKE/spike-plugin --resume <session_id>
@@ -75,12 +75,12 @@ Use a workflow with an inline script: one agent() with schema {verdict: "PASS"|"
    ```
    What word did I ask you to remember?
    ```
-5. T3b (opcional): repite los pasos 1 a 3 y reabre con `--continue` en vez de `--resume <id>`.
+5. T3b (optional): repeat steps 1 to 3 and reopen with `--continue` instead of `--resume <id>`.
 
-**Qué observar:** en el `SessionStart` posterior al resume, ¿qué trae en `source`, `session_id`, `cwd` y `transcript_path`? Los `UserPromptSubmit` y `PreToolUse` que vienen después, ¿usan el `session_id` viejo o uno nuevo? ¿Hubo un `SessionEnd` al matar el proceso? (Lo esperado es que no.)
+**What to observe:** in the `SessionStart` after the resume, what do `source`, `session_id`, `cwd` and `transcript_path` carry? Do the `UserPromptSubmit` and `PreToolUse` that come after use the old `session_id` or a new one? Was there a `SessionEnd` when the process was killed? (Expected: no.)
 
 ---
 
-## Al terminar
-Avísame. Los logs ya quedan en `prototypes/m1-spike/logs/` y los leo directo. Si quieres, anota lo que viste en `prototypes/m1-spike/RESULTS.md`.
-Yo escribo `docs/research/m1-spike-results.md` (resumen anonimizado, sin payloads crudos) y propongo los cambios a ADR-0001 y ADR-0008.
+## When done
+Let me know. The logs are already in `prototypes/m1-spike/logs/` and I read them directly. If you want, write down what you saw in `prototypes/m1-spike/RESULTS.md`.
+I write `docs/research/m1-spike-results.md` (anonymized summary, no raw payloads) and propose the changes to ADR-0001 and ADR-0008.

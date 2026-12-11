@@ -1,152 +1,152 @@
-# SCOPE — `multi-agent-patterns` para Claude Code
+# SCOPE — `multi-agent-patterns` for Claude Code
 
-> Brief para arrancar la construcción en Claude Code. Fecha: 2026-12-01.
-> Proyecto nuevo e independiente de `~/antigravity-agents` (ese repo queda como referencia, sin sincronizar).
+> Brief to start the build in Claude Code. Date: 2026-12-01.
+> New project, independent of `~/antigravity-agents` (that repo stays as a reference, not synced).
 
 ## 1. End goal
 
-Un **plugin de Claude Code** que implementa los **7 patrones multi-agente** de forma nativa (subagentes, dynamic workflows, skills, hooks):
+A **Claude Code plugin** that implements the **7 multi-agent patterns** natively (subagents, dynamic workflows, skills, hooks):
 
-- **Ahora:** herramienta personal para el trabajo diario. El testbed es **arxiv-digest**.
-- **Después:** publicarlo en GitHub como plugin instalable. Por eso desde el día 1 lleva estructura de plugin, prompts en inglés y evals.
-- **Integrable con forge más adelante:** la estructura debe ser consumible por forge, sin acoplarse a él.
+- **Now:** a personal tool for daily work. The testbed is **arxiv-digest**.
+- **Later:** publish it on GitHub as an installable plugin. That is why it has plugin structure, English prompts and evals from day 1.
+- **Integrable with forge later on:** forge must be able to consume the structure, without coupling to it.
 
-**Éxito de la v1:** los 7 patrones corren en arxiv-digest y cada uno cumple el criterio de salida de **ADR-0010**:
-1. **Mecánica:** sus casos `mechanics` de `claude plugin eval` y los tests de hooks pasan en el commit de release.
-2. **Garantías:** su ADR lista cada garantía (verificación fresca, PASS atado al diff, ownership, selección ciega, handoff verbatim) con un test o eval que la ejercita en positivo y en negativo.
-3. **Calidad**, una de dos:
-   - un caso calibrado contra el baseline, congelado y medido, con un Δ mayor que el spread del baseline;
-   - o un *Ceiling exit* documentado: el baseline sigue en el techo después de una ronda de endurecimiento, y se reportan falsos positivos, consistencia y costo. En ese caso el valor del patrón son sus garantías y su costo, no la calidad.
+**v1 success:** the 7 patterns run in arxiv-digest and each one meets the exit criterion of **ADR-0010**:
+1. **Mechanics:** its `mechanics` cases in `claude plugin eval` and its hook tests pass at the release commit.
+2. **Guarantees:** its ADR lists each guarantee (fresh verification, PASS bound to the diff, ownership, blind selection, verbatim handoff) with a test or eval that exercises it in positive and in negative.
+3. **Quality**, one of two:
+   - one case calibrated against the baseline, frozen and measured, with a Δ larger than the baseline spread;
+   - or a documented *Ceiling exit*: the baseline is still at the ceiling after one hardening round, and false positives, consistency and cost are reported. In that case the pattern's value is its guarantees and its cost, not quality.
 
-   Un Δ ≤ 0 se reporta tal cual.
-4. **Disparo:** si el modelo no descubre el patrón solo, el hallazgo queda registrado y la medición de calidad espera al trigger de M4, sin bloquear la v1.
+   A Δ ≤ 0 is reported as is.
+4. **Triggering:** if the model does not discover the pattern on its own, the finding is recorded and the quality measurement waits for the M4 trigger, without blocking v1.
 
-Además, hay gobierno de la flota (registry, changelog, feedback, métricas) y `COORDINATOR.md` al cierre.
+In addition, there is fleet governance (registry, changelog, feedback, metrics) and `COORDINATOR.md` at the close.
 
-> **Enmienda (2026-12-07).** La v1 es **A + C**: los criterios de ADR-0010 (calidad incluida) y la publicación (`docs/milestones/v1-plan.md`). Pasan a la **v1.1** y ya no bloquean la v1: correr los 7 patrones en arxiv-digest (dogfooding), el gobierno de la flota (skill de flota, REGISTRY, CHANGELOG, FEEDBACK) y las métricas de uso. `COORDINATOR.md` sigue en la v1 (lo escribe el Patrón 7). Ver la enmienda de la misma fecha en ADR-0010.
+> **Amendment (2026-12-07).** v1 is **A + C**: the ADR-0010 criteria (quality included) and publication (`docs/milestones/v1-plan.md`). These move to **v1.1** and no longer block v1: running the 7 patterns in arxiv-digest (dogfooding), fleet governance (fleet skill, REGISTRY, CHANGELOG, FEEDBACK) and usage metrics. `COORDINATOR.md` stays in v1 (Pattern 7 writes it). See the amendment of the same date in ADR-0010.
 
-## 2. Decisiones tomadas
+## 2. Decisions made
 
-| Tema | Decisión |
+| Topic | Decision |
 |---|---|
-| Relación con Antigravity | Repos separados. Antigravity solo como referencia de diseño |
-| Mecanismo | **Se decide patrón por patrón**, con un ADR corto por patrón (ver §4) |
-| Council of Models | **Solo Claude.** La diversidad sale de mezclar modelos (opus / sonnet / fable), `effort` y la postura de cada asiento |
-| Agentes | **Rediseño desde cero.** Se dividen por *contexto*, no por rol de organigrama. Los 17 de Antigravity solo como referencia |
-| Patrones en v1 | **Los 7** |
-| Evaluación | `claude plugin eval`: casos golden con graders, comparados contra baseline sin plugin |
-| Gobierno | Skill de gestión de flota, REGISTRY / CHANGELOG / FEEDBACK, métricas de uso (v1.1, enmienda del 2026-12-07), `COORDINATOR.md` |
-| Idioma | Prompts, skills y workflows en **inglés**. Conversación contigo en español |
-| Plan | **Max 5x**. Presupuesto de tokens moderado: Council liviano por defecto, `workflowSizeGuideline` en `medium` |
-| Testbed | `arxiv-digest`, donde ya están las Oleadas 2 y 3 de Antigravity, que sirven de comparación |
+| Relationship with Antigravity | Separate repos. Antigravity only as a design reference |
+| Mechanism | **Decided pattern by pattern**, with a short ADR per pattern (see §4) |
+| Council of Models | **Claude only.** Diversity comes from mixing models (opus / sonnet / fable), `effort` and each seat's stance |
+| Agents | **Redesign from scratch.** Split by *context*, not by org-chart role. Antigravity's 17 only as a reference |
+| Patterns in v1 | **All 7** |
+| Evaluation | `claude plugin eval`: golden cases with graders, compared against a baseline without the plugin |
+| Governance | Fleet management skill, REGISTRY / CHANGELOG / FEEDBACK, usage metrics (v1.1, amendment of 2026-12-07), `COORDINATOR.md` |
+| Language | Prompts, skills and workflows in **English**. Conversation with the maintainer in Spanish |
+| Plan | **Max 5x**. Moderate token budget: light Council by default, `workflowSizeGuideline` at `medium` |
+| Testbed | `arxiv-digest`, which already has Antigravity's Waves 2 and 3, usable for comparison |
 
-## 3. Estado del arte que condiciona el diseño
+## 3. State of the art that shapes the design
 
-1. **Coordination tax (Kim et al., 2025, *Towards a Science of Scaling Agent Systems*).** Las variantes multi-agente pierden entre 39% y 70% en tareas secuenciales, pero ganan hasta +81% en tareas paralelizables. Hay además un techo de capacidad: si un solo agente ya supera ~45%, agregar agentes empeora el resultado.
-   → El árbol de decisión de la skill **debe incluir "single agent" como opción por defecto** y un criterio explícito de paralelizabilidad.
-2. **Colisiones en archivos compartidos.** CooperBench (Stanford): dos agentes repartiéndose una tarea logran ~la mitad del éxito de uno solo. La estructura que mitiga esto es la propiedad de archivos. Un estudio de PRs de agentes en GitHub mide ~20% de conflictos textuales entre PRs del mismo agente y ~42% entre agentes distintos.
-   → El "~30%" del repo viejo no tiene fuente: **reemplazarlo por estas citas**. La propiedad disjunta se **impone con un hook**, no solo con el prompt.
-3. **Fallas de sistemas multi-agente (MAST, Cemri et al., NeurIPS 2025).** 14 modos de falla agrupados en 3 categorías: diseño del sistema, desalineación entre agentes y verificación de la tarea.
-   → Usar MAST como checklist de los ADR y de los graders de los evals.
-4. **Anthropic: *Multi-agent coordination patterns* (abril 2026).** Cinco patrones: generator-verifier, orchestrator-subagent, agent teams, message bus y shared state. Recomienda empezar con orchestrator-subagent y **descomponer por contexto**. Un verifier sin criterios explícitos aprueba todo, y los loops necesitan tope de iteraciones más un fallback (escalar a un humano).
-5. **Anthropic: *Multi-agent research system*.** Un lead Opus con subagentes Sonnet supera en ~90% a un solo agente en tareas de amplitud. El costo es mucho mayor en tokens: el uso de tokens explica ~80% de la varianza.
-6. **Cognition: *Don't Build Multi-Agents*.** Las acciones llevan decisiones implícitas, así que pasar el prompt verbatim no basta.
-   → **Extender el Patrón 6:** además de `<original_task>`, pasar un `<decisions>` (contratos, convenciones y elecciones ya tomadas).
-7. **Sesgo de autopreferencia en jueces LLM.** Con evaluación ciega, la autopreferencia desaparece.
-   → El voto ciego del Council se mantiene **obligatorio**, con etiquetas anonimizadas y orden barajado.
+1. **Coordination tax (Kim et al., 2025, *Towards a Science of Scaling Agent Systems*).** Multi-agent variants lose between 39% and 70% on sequential tasks, but gain up to +81% on parallelizable tasks. There is also a capability ceiling: if a single agent already exceeds ~45%, adding agents makes the result worse.
+   → The skill's decision tree **must include "single agent" as the default option** and an explicit parallelizability criterion.
+2. **Collisions on shared files.** CooperBench (Stanford): two agents splitting a task reach ~half the success of a single one. The structure that mitigates this is file ownership. A study of agent PRs on GitHub measures ~20% textual conflicts between PRs from the same agent and ~42% between different agents.
+   → The old repo's "~30%" has no source: **replace it with these citations**. Disjoint ownership is **enforced with a hook**, not only with the prompt.
+3. **Multi-agent system failures (MAST, Cemri et al., NeurIPS 2025).** 14 failure modes grouped into 3 categories: system design, inter-agent misalignment and task verification.
+   → Use MAST as a checklist for the ADRs and for the eval graders.
+4. **Anthropic: *Multi-agent coordination patterns* (April 2026).** Five patterns: generator-verifier, orchestrator-subagent, agent teams, message bus and shared state. It recommends starting with orchestrator-subagent and **decomposing by context**. A verifier without explicit criteria approves everything, and loops need an iteration cap plus a fallback (escalate to a human).
+5. **Anthropic: *Multi-agent research system*.** An Opus lead with Sonnet subagents outperforms a single agent by ~90% on breadth tasks. The token cost is much higher: token usage explains ~80% of the variance.
+6. **Cognition: *Don't Build Multi-Agents*.** Actions carry implicit decisions, so passing the prompt verbatim is not enough.
+   → **Extend Pattern 6:** besides `<original_task>`, pass a `<decisions>` block (contracts, conventions and choices already made).
+7. **Self-preference bias in LLM judges.** With blind evaluation, self-preference disappears.
+   → The Council's blind vote stays **mandatory**, with anonymized labels and shuffled order.
 
-## 4. Mecanismo por patrón — DECIDIDO tras el experimento teams-lab (2026-12-01)
+## 4. Mechanism per pattern — DECIDED after the teams-lab experiment (2026-12-01)
 
-La v1 es **híbrida**: agent teams para el trabajo que comparte el árbol (lanes y verificación), workflows donde el determinismo lo tiene que garantizar el código (council, Best of N y review de cobertura), y **hooks del plugin como capa de enforcement común a ambos**. Está probado que el lead de un team puede lanzar workflows (T6).
+v1 is **hybrid**: agent teams for work that shares the tree (lanes and verification), workflows where code must guarantee determinism (council, Best of N and coverage review), and **plugin hooks as the enforcement layer common to both**. It is proven that a team lead can launch workflows (T6).
 
-| # | Patrón | Mecanismo v1 | Evidencia (teams-lab) |
+| # | Pattern | v1 mechanism | Evidence (teams-lab) |
 |---|---|---|---|
-| 1 | Builder + Verifier | Verifier nuevo en cada ronda + compuerta `TaskCompleted` (PASS **atado al hash del diff**). Preferido: workflow `/verify` (subagente fresco + `schema`); fallback: teammate `verifier` cuyo veredicto lee un hook en `SubagentStop`/`TeammateIdle`. El hash se captura **antes** de verificar (`PreToolUse` guarda un `pending`) y el veredicto se descarta si el código cambió entre medio. **Spike M1:** qué evento/payload trae el resultado final de un workflow en background (ADR-0001) | T1/T2/T4c: bloqueó sin PASS, bloqueó un PASS de un diff anterior (`Stale verdict`) y destrabó con un verifier nuevo |
-| 2 | Parallel Lanes | Agent team + `PreToolUse` de ownership (el `agent_type` trae el nombre del teammate) + respaldo `git status` en `TaskCompleted` | T1b/T4b: 3 bloqueos reales de Edit fuera de lo propio, 0 intentos de esquivarlos |
-| 3 | Best of N | Workflow (o teammate) con N subagentes `isolation: worktree` + **evaluador con casos ocultos** + hook de limpieza de worktrees | T5: funciona desde un teammate, pero los 3 intentos empataron en los tests visibles y los worktrees quedaron huérfanos |
-| 4 | Council of Models | **Workflow**: propuestas con `schema` común, orden barajado con semilla en `args` y **voto propio excluido del conteo** | T4: en el team la ceguera dependió del lead y fue débil (parafraseó conservando detalles) |
-| 5 | Specialist Reviewers | **Workflow** con buscador + verificador por archivo (por defecto); debate en team como modo opcional | T6: el workflow encontró el bug NFC que los 3 reviewers del team no vieron; el debate de T3 sí corrigió falsos positivos |
-| 6 | Verbatim + Decisions | `TaskCreated` con exit 2 si falta `<original_task>` (teams) + interpolación de `args` (workflows) | T1: la tarea sin el bloque se rechazó |
-| 7 | Super Team Loop | Lead del team: Council (workflow) → Lanes (team) + Verifier (team) → Review (workflow) → `COORDINATOR.md` | T6: workflow lanzado con el team vivo, sin conflictos |
-| — | Árbol de decisión | Skill `multi-agent-patterns` | — |
+| 1 | Builder + Verifier | New verifier each round + `TaskCompleted` gate (PASS **bound to the diff hash**). Preferred: `/verify` workflow (fresh subagent + `schema`); fallback: `verifier` teammate whose verdict a hook reads at `SubagentStop`/`TeammateIdle`. The hash is captured **before** verifying (`PreToolUse` stores a `pending`) and the verdict is discarded if the code changed in between. **M1 spike:** which event/payload carries the final result of a background workflow (ADR-0001) | T1/T2/T4c: blocked without PASS, blocked a PASS from an earlier diff (`Stale verdict`) and unblocked with a new verifier |
+| 2 | Parallel Lanes | Agent team + ownership `PreToolUse` (`agent_type` carries the teammate name) + `git status` backstop at `TaskCompleted` | T1b/T4b: 3 real blocks of Edit outside own files, 0 attempts to get around them |
+| 3 | Best of N | Workflow (or teammate) with N `isolation: worktree` subagents + **evaluator with hidden cases** + worktree cleanup hook | T5: works from a teammate, but the 3 attempts tied on the visible tests and the worktrees were left orphaned |
+| 4 | Council of Models | **Workflow**: proposals with a common `schema`, order shuffled with a seed in `args` and **self-vote excluded from the tally** | T4: in the team, blindness depended on the lead and was weak (it paraphrased while keeping details) |
+| 5 | Specialist Reviewers | **Workflow** with a finder + per-file verifier (default); team debate as an optional mode | T6: the workflow found the NFC bug that the team's 3 reviewers missed; the T3 debate did correct false positives |
+| 6 | Verbatim + Decisions | `TaskCreated` with exit 2 if `<original_task>` is missing (teams) + `args` interpolation (workflows) | T1: the task without the block was rejected |
+| 7 | Super Team Loop | Team lead: Council (workflow) → Lanes (team) + Verifier (team) → Review (workflow) → `COORDINATOR.md` | T6: workflow launched with the team alive, no conflicts |
+| — | Decision tree | `multi-agent-patterns` skill | — |
 
-**Reglas de diseño que salieron del experimento:**
-- Los archivos de control (`owners.json`, `verdict.json`) **no los escriben los agentes que esos archivos controlan**. El veredicto sale del output estructurado del verifier y lo persiste un hook o el workflow.
-- Un hook que mira solo `Edit|Write` se puede esquivar con Bash. El respaldo que lo atrapa es el `git status` en `TaskCompleted`.
-- **Higiene de teammates:** apagar automáticamente a verifiers y reviewers al terminar su tarea (llegaron a haber 13 vivos), y pedir un solo mensaje final por teammate (hubo mucho ruido de avisos "finished" repetidos).
-- Limpieza de worktrees con un hook, y `.claude/worktrees/` en `.gitignore`.
-- `TaskCreated` no trae quién crea la tarea; `SubagentStart` se dispara cada vez que un teammate despierta.
-- **Fallback:** agent teams sigue siendo experimental. Si está apagado, los patrones 1, 2 y 6 tienen que degradar a subagentes + workflows.
+**Design rules that came out of the experiment:**
+- Control files (`owners.json`, `verdict.json`) **are not written by the agents those files govern**. The verdict comes from the verifier's structured output and a hook or the workflow persists it.
+- A hook that only watches `Edit|Write` can be bypassed with Bash. The backstop that catches it is the `git status` at `TaskCompleted`.
+- **Teammate hygiene:** automatically shut down verifiers and reviewers when their task ends (up to 13 were alive at once), and ask for a single final message per teammate (there was a lot of noise from repeated "finished" notices).
+- Worktree cleanup with a hook, and `.claude/worktrees/` in `.gitignore`.
+- `TaskCreated` does not carry who creates the task; `SubagentStart` fires every time a teammate wakes up.
+- **Fallback:** agent teams is still experimental. If it is off, patterns 1, 2 and 6 must degrade to subagents + workflows.
 
-**Pendiente:** medir el costo en reposo de forma aislada; probar `/resume` después de que la sesión muera de verdad (`/exit` solo la mandó a segundo plano).
+**Pending:** measure idle cost in isolation; test `/resume` after the session really dies (`/exit` only sent it to the background).
 
-### Propuesta original (antes del experimento)
+### Original proposal (before the experiment)
 
-| # | Patrón | Mecanismo propuesto | Notas |
+| # | Pattern | Proposed mechanism | Notes |
 |---|---|---|---|
-| 1 | Builder + Verifier | Subagente `verifier` + workflow `/build-verify` | Loop generator-verifier con `max_rounds`, veredicto PASS/FAIL validado por `schema` y fallback a humano |
-| 2 | Parallel Lanes | Workflow `/lanes` con `parallel()` sobre el mismo árbol de trabajo | La propiedad disjunta se valida en JS antes de lanzar y se impone con un hook `PreToolUse` sobre Edit/Write. El lane de docs corre después del código |
-| 3 | Best of N + Evals | Workflow `/best-of-n` con `isolation: worktree` por candidato | Un evaluador determinista (tests) elige al ganador y luego se mergea |
-| 4 | Council of Models | Workflow `/council` (proponer → voto ciego → sintetizar) | Modo liviano de 3 llamadas por defecto. El barajado usa una semilla vía `args`, porque `Math.random()` está bloqueado |
-| 5 | Specialist Reviewers | Workflow `/review-team` con `parallel()` + subagentes revisores | Cada revisor tiene una rúbrica de severidad explícita y un `schema` APPROVE / CHANGES_REQUESTED |
-| 6 | Verbatim + Decisions | Integrado en todos los workflows (`args.original_task`) | Para llamadas ad hoc al tool Agent, posible hook `PreToolUse` que exija `<original_task>`. **Verificar factibilidad** |
-| 7 | Super Team Loop | Workflow `/super-team` que compone 4 → 2+1 → 5 en bucle | Escribe `COORDINATOR.md` al cierre. Todo el I/O (diff, verify_cmd) lo hacen agentes |
-| — | Árbol de decisión | Skill `multi-agent-patterns` | Elige entre single agent y los workflows. Incluye las 3 leyes con citas corregidas |
+| 1 | Builder + Verifier | `verifier` subagent + `/build-verify` workflow | Generator-verifier loop with `max_rounds`, PASS/FAIL verdict validated by `schema` and fallback to a human |
+| 2 | Parallel Lanes | `/lanes` workflow with `parallel()` over the same working tree | Disjoint ownership is validated in JS before launching and enforced with a `PreToolUse` hook on Edit/Write. The docs lane runs after the code |
+| 3 | Best of N + Evals | `/best-of-n` workflow with `isolation: worktree` per candidate | A deterministic evaluator (tests) picks the winner, which is then merged |
+| 4 | Council of Models | `/council` workflow (propose → blind vote → synthesize) | Light 3-call mode by default. The shuffle uses a seed via `args`, because `Math.random()` is blocked |
+| 5 | Specialist Reviewers | `/review-team` workflow with `parallel()` + reviewer subagents | Each reviewer has an explicit severity rubric and an APPROVE / CHANGES_REQUESTED `schema` |
+| 6 | Verbatim + Decisions | Built into every workflow (`args.original_task`) | For ad hoc calls to the Agent tool, a possible `PreToolUse` hook that requires `<original_task>`. **Verify feasibility** |
+| 7 | Super Team Loop | `/super-team` workflow that composes 4 → 2+1 → 5 in a loop | Writes `COORDINATOR.md` at the close. All I/O (diff, verify_cmd) is done by agents |
+| — | Decision tree | `multi-agent-patterns` skill | Chooses between single agent and the workflows. Includes the 3 laws with corrected citations |
 
-~~Agent teams quedan fuera de la v1.~~ **Revertido:** el experimento teams-lab mostró que son la mejor base para los patrones 1, 2 y 6, así que entran a la v1 con fallback (ver la decisión arriba).
+~~Agent teams stay out of v1.~~ **Reverted:** the teams-lab experiment showed they are the best base for patterns 1, 2 and 6, so they enter v1 with a fallback (see the decision above).
 
-## 5. Restricciones técnicas conocidas (Claude Code, dic. 2026)
+## 5. Known technical constraints (Claude Code, Dec. 2026)
 
-- **Workflows:** son JavaScript sin acceso a shell ni a archivos. `Date.now()`, `Math.random()` y `new Date()` lanzan error. Hasta 16 agentes concurrentes y 1.000 por corrida. No aceptan input del usuario a mitad de la corrida.
-- **Subagentes:** se pueden anidar hasta 3 niveles. `isolation: worktree` parte de la rama por defecto, no del `HEAD` del padre.
-- **Subagentes de plugin:** ignoran `permissionMode`, `hooks` y `mcpServers` del frontmatter.
-  → Los hooks de enforcement van en el `hooks/` del plugin, no en el agente.
-- **Workflows de plugin:** quedan con el nombre del plugin como prefijo, por ejemplo `/<plugin>:super-team`.
+- **Workflows:** JavaScript with no shell or file access. `Date.now()`, `Math.random()` and `new Date()` throw. Up to 16 concurrent agents and 1,000 per run. They do not accept user input mid-run.
+- **Subagents:** can nest up to 3 levels. `isolation: worktree` branches from the default branch, not from the parent's `HEAD`.
+- **Plugin subagents:** ignore `permissionMode`, `hooks` and `mcpServers` in the frontmatter.
+  → Enforcement hooks go in the plugin's `hooks/`, not in the agent.
+- **Plugin workflows:** get the plugin name as a prefix, for example `/<plugin>:super-team`.
 
-## 6. Roster de agentes (borrador; rediseño por contexto)
+## 6. Agent roster (draft; redesign by context)
 
-Partir del mínimo que exigen los patrones y crecer solo con evidencia de FEEDBACK:
+Start from the minimum the patterns require and grow only with evidence from FEEDBACK:
 
-- `verifier`: fresco, solo lectura con Bash para `git diff`, sin Edit ni Write.
-- `security-reviewer`, `simplicity-reviewer`, `edge-case-reviewer`, `ux-reviewer` (este último opcional).
-- `council-proposer` (la postura se parametriza por prompt), `council-judge` y `council-synthesizer`.
-- `debugger`: diagnóstico sin editar.
-- Builders: evaluar si basta el agente general con `<lane_scope>` o si conviene un `implementer` propio.
+- `verifier`: fresh, read-only with Bash for `git diff`, no Edit or Write.
+- `security-reviewer`, `simplicity-reviewer`, `edge-case-reviewer`, `ux-reviewer` (the last one optional).
+- `council-proposer` (stance is parameterized by prompt), `council-judge` and `council-synthesizer`.
+- `debugger`: diagnosis without editing.
+- Builders: evaluate whether the general agent with `<lane_scope>` is enough or whether a dedicated `implementer` is better.
 
-## 7. Fuera de alcance (v1)
+## 7. Out of scope (v1)
 
-- Council multi-familia (Gemini o GPT).
-- Message bus y shared state.
-- Agentes de producto, diseño, analytics y release (los de Antigravity).
-- Sincronización con Antigravity.
-- Integración con forge.
+- Multi-family Council (Gemini or GPT).
+- Message bus and shared state.
+- Product, design, analytics and release agents (Antigravity's).
+- Syncing with Antigravity.
+- Integration with forge.
 
-## 8. Hitos
+## 8. Milestones
 
-| Hito | Entregable |
+| Milestone | Deliverable |
 |---|---|
-| M0 | Esqueleto del plugin + marketplace local + 7 ADR + harness de evals con baseline en arxiv-digest |
-| M1 | Agentes núcleo + patrones 1, 5 y 6 (+ hook de `<original_task>`, si es factible) |
-| M2 | Patrones 2 (con hook de propiedad de archivos) y 3 (worktrees) |
-| M3 | Patrones 4 y 7 + `COORDINATOR.md` |
-| M4 | Trigger de descubrimiento: skill recomendadora, regla de sesión y compuerta de confirmación (ADR-0011). El gobierno y el dogfooding que tenía antes pasaron a la v1.1 (enmienda del 2026-12-07) |
-| v1 | Cada patrón cumple ADR-0010 (mecánica, garantías probadas en positivo y negativo, y calidad medida o *Ceiling exit*) + publicación (C) |
-| v1.1 | Gobierno (skill de flota, REGISTRY, CHANGELOG, FEEDBACK) + métricas de uso + dogfooding en arxiv-digest (`docs/milestones/v1-plan.md`, *v1.1*) |
+| M0 | Plugin skeleton + local marketplace + 7 ADRs + eval harness with baseline in arxiv-digest |
+| M1 | Core agents + patterns 1, 5 and 6 (+ `<original_task>` hook, if feasible) |
+| M2 | Patterns 2 (with file ownership hook) and 3 (worktrees) |
+| M3 | Patterns 4 and 7 + `COORDINATOR.md` |
+| M4 | Discovery trigger: recommender skill, session rule and confirmation gate (ADR-0011). The governance and dogfooding it had before moved to v1.1 (amendment of 2026-12-07) |
+| v1 | Each pattern meets ADR-0010 (mechanics, guarantees tested in positive and negative, and quality measured or *Ceiling exit*) + publication (C) |
+| v1.1 | Governance (fleet skill, REGISTRY, CHANGELOG, FEEDBACK) + usage metrics + dogfooding in arxiv-digest (`docs/milestones/v1-plan.md`, *v1.1*) |
 
-## 9. Preguntas abiertas para resolver en M0
+## 9. Open questions to resolve in M0
 
-- ~~¿El hook de propiedad de archivos lee los `owned_files` de un archivo de estado que escribe el workflow? Hay que verificar cómo sabe el hook a qué lane pertenece cada agente.~~ **Resuelta (propuesta) en ADR-0008:** la corrida se identifica por `session_id`; un hook en `PreToolUse(Agent)` registra la ownership a partir del `name` y el `<lane_scope>` del spawn. En modo fallback queda pendiente para M2 (ADR-0002).
-- ¿Builders propios o el agente general? Decidirlo con evals.
-- Nombre del plugin y del repo.
+- ~~Does the file ownership hook read the `owned_files` from a state file written by the workflow? We need to verify how the hook knows which lane each agent belongs to.~~ **Resolved (proposal) in ADR-0008:** the run is identified by `session_id`; a hook on `PreToolUse(Agent)` records ownership from the spawn's `name` and `<lane_scope>`. In fallback mode it stays pending for M2 (ADR-0002).
+- Dedicated builders or the general agent? Decide with evals.
+- Name of the plugin and the repo.
 
-## Fuentes
+## Sources
 
 - Kim et al., *Towards a Science of Scaling Agent Systems* — https://arxiv.org/abs/2512.08296
 - Cemri et al., *Why Do Multi-Agent LLM Systems Fail?* (MAST) — https://arxiv.org/abs/2503.13657
 - Anthropic, *Multi-agent coordination patterns* — https://claude.com/resources/articles/multi-agent-coordination-patterns
 - Anthropic, *How we built our multi-agent research system* — https://www.anthropic.com/engineering/multi-agent-research-system
 - Cognition, *Don't Build Multi-Agents* — https://cognition.ai/blog/dont-build-multi-agents
-- CooperBench (resumen) — https://dev.to/javieraguilarai/coding-agents-and-teamwork-social-skills-or-structure-jm6
+- CooperBench (summary) — https://dev.to/javieraguilarai/coding-agents-and-teamwork-social-skills-or-structure-jm6
 - *AI Agent Pull Requests on GitHub: Merge Conflict Rates* — https://arxiv.org/pdf/2607.04697
 - *Self- and Other-Labels Induce Bidirectional Bias in LLM Judges* — https://arxiv.org/pdf/2608.18091
-- Claude Code docs: subagents, workflows, agent teams y plugin evals — https://code.claude.com/docs/en/sub-agents · /workflows · /agent-teams · /plugin-evals
+- Claude Code docs: subagents, workflows, agent teams and plugin evals — https://code.claude.com/docs/en/sub-agents · /workflows · /agent-teams · /plugin-evals

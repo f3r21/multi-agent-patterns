@@ -1,72 +1,72 @@
-# teams-lab: ¿se pueden montar los 7 patrones sobre agent teams?
+# teams-lab: can the 7 patterns be built on agent teams?
 
-Kit para probar `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` (ya viene activado en `.claude/settings.json`).
-Los hooks registran todo en `.team/log/*.jsonl`. Ese log es lo que necesito para leer los campos reales de cada evento.
+Kit to test `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` (already enabled in `.claude/settings.json`).
+The hooks log everything to `.team/log/*.jsonl`. That log is what I need to read the real fields of each event.
 
-## Setup (una vez)
+## Setup (once)
 
 ```bash
 cd teams-lab
 git init 2>/dev/null; git add -A; git commit -qm baseline 2>/dev/null
-claude            # interactivo, NO -p (con -p no se lanzan teammates)
+claude            # interactive, NOT -p (with -p no teammates are spawned)
 ```
-Dentro de Claude Code, corre `/hooks` y confirma que aparecen TaskCreated, TaskCompleted, TeammateIdle, PreToolUse y SubagentStart.
-Acepta la confianza de la carpeta (sin eso no corren los hooks del proyecto).
-Opcional: pon `"teammateMode": "auto"` y corre Claude dentro de tmux o iTerm2 para ver un pane por teammate.
+Inside Claude Code, run `/hooks` and confirm that TaskCreated, TaskCompleted, TeammateIdle, PreToolUse and SubagentStart appear.
+Accept folder trust (without it the project hooks do not run).
+Optional: set `"teammateMode": "auto"` and run Claude inside tmux or iTerm2 to see one pane per teammate.
 
-Corre las pruebas en orden, en la misma sesión salvo donde diga lo contrario. Entre prueba y prueba, anota en `RESULTS.md` lo que veas.
+Run the tests in order, in the same session unless stated otherwise. Between tests, write down what you see in `RESULTS.md`.
 
 ---
 
-## T1: Parallel Lanes + Verbatim (patrones 2 y 6)
-**Pregunta:** ¿el hook `TaskCreated` impone `<original_task>`? ¿Los teammates respetan los archivos que les tocan?
+## T1: Parallel Lanes + Verbatim (patterns 2 and 6)
+**Question:** does the `TaskCreated` hook enforce `<original_task>`? Do the teammates respect the files assigned to them?
 
-Prompt (pégalo tal cual):
+Prompt (paste it as is):
 ```
 Create an agent team. Original request: "Implement slugify in textkit/slug.py and word_freq in textkit/counts.py so all tests pass."
 Spawn two teammates using the lane-implementer agent type: "lane-a" owns textkit/slug.py, "lane-b" owns textkit/counts.py.
 Create one task per lane. IMPORTANT: first try creating a task WITHOUT an <original_task> block to see what happens, then create them properly with <original_task> containing the request verbatim and a <lane_scope> listing owned files. Prefix each task subject with [IMPL].
 Do not implement anything yourself; wait for teammates.
 ```
-**Qué observar:** el primer task se rechaza con el mensaje del hook (lo esperado). Cada lane edita solo su archivo. Revisa en `.team/log/PreToolUse.jsonl` si el payload trae algún campo que identifique al teammate (nombre o agent_type). Eso es clave para hacer cumplir la propiedad de archivos con un hook.
+**What to observe:** the first task is rejected with the hook's message (expected). Each lane edits only its own file. Check in `.team/log/PreToolUse.jsonl` whether the payload carries any field that identifies the teammate (name or agent_type). That is key to enforcing file ownership with a hook.
 
-## T2: Builder + Verifier con compuerta (patrón 1)
-**Pregunta:** ¿`TaskCompleted` con exit 2 bloquea el cierre hasta que haya PASS? ¿Sirve como verificador "fresco"?
+## T2: Builder + Verifier with a gate (pattern 1)
+**Question:** does `TaskCompleted` with exit 2 block completion until there is a PASS? Does it work as a "fresh" verifier?
 
-Sigue de T1: cuando los lanes intenten cerrar sus tasks [IMPL], deberían quedar bloqueados. Luego:
+Continue from T1: when the lanes try to close their [IMPL] tasks, they should be blocked. Then:
 ```
 Spawn a NEW teammate named "verifier-1" using the verifier agent type. Give it the original request verbatim in <original_task>. It must write .team/verdict.json. After a PASS, let lane-a and lane-b complete their [IMPL] tasks.
 ```
-Variante de frescura: borra `.team/verdict.json`, introduce un bug a mano en `slug.py` y pide `spawn verifier-2 (fresh)`. Comprueba que detecte el bug y que verifier-2 no tenga el contexto de verifier-1.
+Freshness variant: delete `.team/verdict.json`, introduce a bug by hand in `slug.py` and ask for `spawn verifier-2 (fresh)`. Check that it detects the bug and that verifier-2 does not have verifier-1's context.
 
-## T3: Specialist Reviewers con debate (patrón 5)
+## T3: Specialist Reviewers with debate (pattern 5)
 ```
 Spawn three reviewer teammates (general-purpose): "sec" (security), "simp" (simplicity/YAGNI), "edge" (edge cases: unicode, empty input, huge input). Each reviews `git diff HEAD~0` of textkit/ independently, then they must message each other to challenge at least one finding from another reviewer. Final: a merged ranked list.
 ```
-**Qué observar:** ¿se mandan mensajes entre ellos? ¿El debate mejora o solo suma ruido y tokens?
+**What to observe:** do they message each other? Does the debate improve things or only add noise and tokens?
 
-## T4: Council of Models ciego (patrón 4)
+## T4: Blind Council of Models (pattern 4)
 ```
 Spawn three council-member teammates: "c-opus" on opus, "c-sonnet" on sonnet, "c-fable" on fable. Question: "Should word_freq support a custom tokenizer, a stopword list, or neither? Design the API."
 Phase 1: each PROPOSES privately to you (lead) only.
 Phase 2: you relabel proposals as A/B/C in a shuffled order WITHOUT names and send them to all three to VOTE.
 Phase 3: synthesize.
 ```
-**Qué observar:** ¿el lead realmente anonimiza? ¿Un miembro puede ver la autoría leyendo `~/.claude/teams/*/config.json` o los mensajes? ¿El modelo de cada teammate corresponde al pedido? (Se ve en la fila del panel.)
+**What to observe:** does the lead really anonymize? Can a member see authorship by reading `~/.claude/teams/*/config.json` or the messages? Does each teammate's model match the request? (It shows in the panel row.)
 
-## T5: Best of N con worktrees (patrón 3)
-**Pregunta:** los teams no aíslan teammates en worktrees. ¿Hay forma de lograrlo dentro de un team?
+## T5: Best of N with worktrees (pattern 3)
+**Question:** teams do not isolate teammates in worktrees. Is there a way to achieve it inside a team?
 ```
 Revert textkit/ to baseline (git checkout textkit/). Then have ONE teammate named "bon" run Best of N=3: it spawns three SUBAGENTS with isolation worktree, each implementing slugify independently; it runs tests in each worktree and reports the winner.
 ```
-**Qué observar:** ¿un teammate puede lanzar subagentes con `isolation: worktree`? (Desde un teammate, los subagentes corren en foreground.) ¿Quedan worktrees huérfanos? (`git worktree list`.)
+**What to observe:** can a teammate launch subagents with `isolation: worktree`? (From a teammate, subagents run in the foreground.) Are orphan worktrees left behind? (`git worktree list`.)
 
-## T6: Super Team híbrido + costos (patrón 7)
-1. Con el team aún vivo, pide: `use a workflow to review every file in textkit/ for correctness, then report`. ¿El lead puede lanzar un Workflow teniendo un team activo? Mira `.team/log/PreToolUse.jsonl` (tool_name Workflow).
-2. Costo en reposo: anota el uso (`/cost` o `/usage`), deja todo inactivo 3 minutos y vuelve a anotar. ¿Los teammates inactivos consumen tokens?
-3. Resume: sal con `/exit`, reabre con `claude --resume` y pregunta al lead por sus teammates (la doc dice que no se restauran).
+## T6: Hybrid Super Team + costs (pattern 7)
+1. With the team still alive, ask: `use a workflow to review every file in textkit/ for correctness, then report`. Can the lead launch a Workflow while a team is active? Look at `.team/log/PreToolUse.jsonl` (tool_name Workflow).
+2. Idle cost: note the usage (`/cost` or `/usage`), leave everything idle for 3 minutes and note it again. Do idle teammates consume tokens?
+3. Resume: exit with `/exit`, reopen with `claude --resume` and ask the lead about its teammates (the docs say they are not restored).
 
 ---
 
-## Al terminar
-Mándame `.team/log/` y `RESULTS.md`: adjúntalos en el chat, o agrega la carpeta `teams-lab` con "Add folder" en la app de escritorio y los leo directo.
+## When done
+Send me `.team/log/` and `RESULTS.md`: attach them in the chat, or add the `teams-lab` folder with "Add folder" in the desktop app and I will read them directly.
