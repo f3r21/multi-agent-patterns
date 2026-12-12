@@ -2,10 +2,12 @@
 """Run the pre-registered dogfooding protocol (docs/milestones/dogfooding.md).
 
     dogfood.py start  --repo PATH --pattern P1 --task "..." [--reason "..."] [--test-cmd "..."] [--replay SHA]
-                      [--setup "..."] [--no-launch]
+                      [--setup "..."] [--branch NAME] [--mcp approve|deny] [--no-launch]
     dogfood.py blind  PAIR_ID [--no-push] [--a-output FILE --b-output FILE]
     dogfood.py judge  PAIR_ID --correct-a y|n --correct-b y|n --better A|B|tie --why "..." [--real N --false N]
+                      [--tag robustness=A ...] [--salvage "..." ...] [--criteria A=1101 B=1111]
     dogfood.py close  PAIR_ID [--keep A|B|none] [--not-counted "plugin bug: ..."]
+    dogfood.py cost   PAIR_ID
     dogfood.py list
     dogfood.py report [--force]
 
@@ -14,9 +16,12 @@ branch named dogfood/<pair>/a or /b; which arm is A comes from a seeded shuffle,
 say nothing about the arm. Full clones, not worktrees: the plugin's hooks resolve a linked worktree to its main
 checkout, so a pattern run inside a worktree would hash and gate the wrong tree. Your own checkout is never
 touched. `start` launches both arms as background sessions (`claude --bg`, worktree isolation off, the plugin
-turned off for SOLO), which you follow in `claude agents`. `blind` squashes each arm's work into one neutrally
-named commit, pushes both branches to the repository's origin and prints GitHub compare links; the winning
-branch becomes the real pull request and `close` deletes the other branch and both clones. P5 (review) is
+turned off for SOLO, the repository's .mcp.json servers answered the same way for both), which you follow in
+`claude agents`. `blind` squashes each arm's work into one neutrally
+named commit, pushes both branches to the repository's origin, prints GitHub compare links and a checklist of the
+task's numbered criteria, and records each arm's cost (tokens, wall time, sessions, pattern runs), shown only after
+`judge`. The winning branch becomes the real pull request (renamed to --branch at `close`, when given) and `close`
+deletes the other branch and both clones. P5 (review) is
 compared to native /code-review: both review the same commit, their outputs are saved to files and passed to
 `blind`, and nothing is pushed.
 
@@ -27,8 +32,10 @@ import datetime
 import json
 import os
 import random
+import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -36,8 +43,6 @@ import tempfile
 PLUGIN_ID = "multi-agent-patterns@f3r21-agents"
 # A background session moves into its own worktree before editing unless isolation is off; the clone is the isolation.
 _NO_ISOLATION = {"worktree": {"bgIsolation": "none"}}
-PATTERN_SETTINGS = json.dumps(_NO_ISOLATION, separators=(",", ":"))
-SOLO_SETTINGS = json.dumps(dict(_NO_ISOLATION, enabledPlugins={PLUGIN_ID: False}), separators=(",", ":"))
 # Never part of an arm's result: the plugin's run state would unblind the pair (as in plugin/hooks/lib/diff_hash.py).
 EXCLUDED = (".team", ".claude/worktrees")
 # A super-team run copies its COORDINATOR.md to the root; left out unless the base already tracks one.
@@ -53,6 +58,17 @@ COMMANDS = {
 }
 QUOTA = 5
 WINDOW_DAYS = 21
+# The harness each pair ran under, recorded in pair.json (a pair without it ran under 1). Version 2 added HARNESS_NOTE,
+# the same .mcp.json answer for both arms and the cost record (amendment of 2026-12-12 in dogfooding.md).
+HARNESS = 2
+# Appended to both arms' task (not P5's reviews): unattended background sessions must not stop to ask the user.
+HARNESS_NOTE = ("Harness note: you run unattended, so finish without waiting for input. Stay on the current branch and "
+                "leave your result in this checkout. Run the checks you can here; checks this environment cannot run "
+                "(for example ones that need a GPU) are run by the harness on the host after you finish, so do not "
+                "ask the user to run them.")
+# Why one arm was better, as `judge --tag NAME=A|B`: a fixed vocabulary, so pairs can be counted per pattern.
+TAGS = ("robustness", "edge-cases", "structure", "tests", "ux", "scope")
+USAGE = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
 class Error(Exception):
@@ -152,11 +168,208 @@ def github_slug(url):
     return None
 
 
+def mcp_servers(repo, base):
+    """Names of the project MCP servers in the base commit's .mcp.json: each would stop a background arm on an
+    approval prompt that only an attached user can answer."""
+    try:
+        text = git(repo, "show", "{}:.mcp.json".format(base))
+    except Error:
+        return []
+    try:
+        servers = json.loads(text).get("mcpServers") or {}
+    except (ValueError, AttributeError):
+        raise Error(".mcp.json at {} is not a JSON object: fix it or start from another commit".format(base[:7]))
+    return sorted(servers)
+
+
+def settings(pair, arm):
+    """The --settings JSON of one arm. Both arms get the same .mcp.json answer; only the plugin switch differs."""
+    s = dict(_NO_ISOLATION)
+    mcp = pair.get("mcp") or {}
+    if mcp.get("servers"):
+        key = "enabledMcpjsonServers" if mcp["answer"] == "approve" else "disabledMcpjsonServers"
+        s[key] = mcp["servers"]
+    if arm == "SOLO":
+        s["enabledPlugins"] = {PLUGIN_ID: False}
+    return json.dumps(s, separators=(",", ":"))
+
+
+def parse_criteria(task):
+    """The task's numbered acceptance criteria: the longest list numbered 1, 2, 3... (the last one on a tie)."""
+    lists, current = [], []
+    for line in task.splitlines():
+        m = re.match(r"\s*(\d+)[.)]\s+(\S.*)$", line)
+        if not m:
+            continue
+        n = int(m.group(1))
+        if n == 1:
+            current = []
+            lists.append(current)
+        if lists and n == len(current) + 1:
+            current.append(m.group(2).strip())
+    return max(reversed(lists), key=len) if lists else []
+
+
+def checklist(criteria):
+    width = 60
+    lines = ["{:<{w}}  A    B".format("criterion", w=width)]
+    for i, text in enumerate(criteria, 1):
+        item = "{}. {}".format(i, text)
+        item = item if len(item) <= width else item[:width - 3] + "..."
+        lines.append("{:<{w}}  [ ]  [ ]".format(item, w=width))
+    return "\n".join(lines)
+
+
+# --- cost per arm ---------------------------------------------------------------------------------------------
+
+def claude_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def _session_cwd(folder):
+    """The cwd recorded in the first transcript of a Claude project folder, if any."""
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".jsonl"):
+            with open(os.path.join(folder, name), errors="replace") as f:
+                for line in f:
+                    try:
+                        cwd = json.loads(line).get("cwd")
+                    except (ValueError, AttributeError):
+                        continue
+                    if cwd:
+                        return cwd
+    return None
+
+
+def transcript_dirs(clone):
+    """Claude's project folders for sessions that ran in the clone (or in worktrees under it). Claude names a folder
+    after the session's cwd with every other character than a letter or digit turned into '-'; when that guess finds
+    nothing, every folder is matched by the cwd its transcripts record."""
+    root = os.path.join(claude_dir(), "projects")
+    if not os.path.isdir(root):
+        return []
+    names = sorted(os.listdir(root))
+    dirs = []
+    for path in dict.fromkeys((clone, os.path.realpath(clone))):
+        guess = re.sub(r"[^A-Za-z0-9]", "-", path)
+        dirs += [n for n in names if n == guess or n.startswith(guess + "--claude-worktrees-")]
+    if not dirs:
+        inside = tuple(dict.fromkeys((clone, os.path.realpath(clone))))
+        for n in names:
+            cwd = os.path.isdir(os.path.join(root, n)) and _session_cwd(os.path.join(root, n))
+            if cwd and any(cwd == c or cwd.startswith(c + os.sep) for c in inside):
+                dirs.append(n)
+    return [os.path.join(root, n) for n in dict.fromkeys(dirs)]
+
+
+def _seconds(stamp):
+    return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def session_cost(clone):
+    """Tokens, model calls, sessions, sub-agents and wall time of every transcript that ran in the clone. A transcript
+    in a subfolder, or marked as a sidechain, is a sub-agent's; one at the top of the folder is a session (the arm's
+    own, or a teammate's)."""
+    dirs = transcript_dirs(clone)
+    if not dirs:
+        return None
+    usage, sessions, subagents, first, last = {}, 0, 0, None, None
+    for top in dirs:
+        for folder, _, files in os.walk(top):
+            for name in sorted(f for f in files if f.endswith(".jsonl")):
+                sidechain = False
+                with open(os.path.join(folder, name), errors="replace") as f:
+                    for line in f:
+                        try:
+                            e = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(e, dict):
+                            continue
+                        sidechain = sidechain or bool(e.get("isSidechain"))
+                        stamp = e.get("timestamp")
+                        if isinstance(stamp, str):
+                            try:
+                                t = _seconds(stamp)
+                            except ValueError:
+                                t = None
+                            if t is not None:
+                                first = t if first is None else min(first, t)
+                                last = t if last is None else max(last, t)
+                        msg = e.get("message")
+                        if e.get("type") != "assistant" or not isinstance(msg, dict):
+                            continue
+                        # A streamed reply is written as several lines with the same message id: count it once.
+                        key = msg.get("id") or e.get("uuid") or len(usage)
+                        u = msg.get("usage") or {}
+                        seen = usage.setdefault(key, dict.fromkeys(USAGE, 0))
+                        for k in USAGE:
+                            seen[k] = max(seen[k], int(u.get(k) or 0))
+                if folder != top or sidechain:
+                    subagents += 1
+                else:
+                    sessions += 1
+    tokens = {k: sum(u[k] for u in usage.values()) for k in USAGE}
+    return {"tokens": tokens, "model_calls": len(usage), "sessions": sessions, "subagents": subagents,
+            "wall_seconds": int(last - first) if first is not None else 0}
+
+
+def pattern_runs(clone):
+    """The plugin's run records in the clone (live and history): pattern, status, verify rounds and last verdict."""
+    runs = []
+    folder = os.path.join(clone, ".team", "runs")
+    for sub in (folder, os.path.join(folder, "history")):
+        if not os.path.isdir(sub):
+            continue
+        for name in sorted(n for n in os.listdir(sub) if n.endswith(".json")):
+            try:
+                with open(os.path.join(sub, name)) as f:
+                    r = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(r, dict) or not r.get("run_id"):
+                continue
+            verdict = r.get("verdict")
+            runs.append({"pattern": r.get("pattern"), "status": r.get("status"), "rounds": r.get("iterations"),
+                         "verdict": verdict.get("verdict") if isinstance(verdict, dict) else verdict})
+    return runs
+
+
+def collect_cost(pair):
+    """{arm: {"session": ..., "runs": [...]}}. A clone already deleted keeps the runs recorded before."""
+    old = pair.get("cost") or {}
+    cost = {}
+    for _, arm, clone in arms(pair):
+        runs = pattern_runs(clone) if os.path.isdir(clone) else (old.get(arm) or {}).get("runs", [])
+        cost[arm] = {"session": session_cost(clone), "runs": runs}
+    return cost
+
+
+def describe_cost(arm, c):
+    s = (c or {}).get("session")
+    if not s:
+        return "{}: no transcripts found under {}/projects".format(arm, claude_dir())
+    t = s["tokens"]
+    text = "{}: {:,} tokens in ({:,} from cache), {:,} out; {} model calls; {} session(s), {} sub-agent(s); " \
+        "{} min".format(
+        arm, t["input_tokens"] + t["cache_creation_input_tokens"] + t["cache_read_input_tokens"],
+        t["cache_read_input_tokens"], t["output_tokens"], s["model_calls"], s["sessions"], s["subagents"],
+        round(s["wall_seconds"] / 60))
+    for r in c.get("runs") or []:
+        text += "; run {} {}: {} round(s), verdict {}".format(r["pattern"], r["status"], r["rounds"], r["verdict"])
+    return text
+
+
 # --- commands -------------------------------------------------------------------------------------------------
 
-def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None):
+def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None, pr_branch=None, mcp="approve"):
     if pattern not in COMMANDS:
         raise Error("pattern must be one of {}".format(", ".join(COMMANDS)))
+    if mcp not in ("approve", "deny"):
+        raise Error("--mcp takes approve or deny")
+    if pr_branch and subprocess.run(["git", "check-ref-format", "--branch", pr_branch],
+                                    capture_output=True).returncode != 0:
+        raise Error("--branch {!r} is not a valid branch name".format(pr_branch))
     repo = os.path.realpath(repo)
     if git(repo, "status", "--porcelain").strip():
         raise Error("{} has uncommitted changes: both arms must start from the same commit".format(repo))
@@ -168,13 +381,16 @@ def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None
         origin = None
     if origin and not os.path.isabs(origin) and os.path.exists(os.path.join(repo, origin)):
         origin = os.path.realpath(os.path.join(repo, origin))  # a relative local remote, as seen from the clones
+    servers = mcp_servers(repo, base)
     pair_id = "{}-{}".format(datetime.date.today().isoformat(), base[:7])
     while os.path.exists(pair_path(pair_id)) or os.path.exists(os.path.join(work_dir(), pair_id)):
         pair_id += "x"
     pair = {"id": pair_id, "created": now(), "repo": repo, "base": base, "pattern": pattern, "task": task,
             "reason": reason, "test_cmd": test_cmd, "replay": replay, "origin": origin,
             "pr_base": None if replay or head == "HEAD" else head,
-            "order": order(pair_id), "work": os.path.join(work_dir(), pair_id), "status": "running"}
+            "order": order(pair_id), "work": os.path.join(work_dir(), pair_id), "status": "running",
+            "harness": HARNESS, "mcp": {"servers": servers, "answer": mcp}, "pr_branch": pr_branch,
+            "criteria": parse_criteria(task)}
     try:
         for label, _, clone in arms(pair):
             res = subprocess.run(["git", "clone", "-q", "--no-checkout", repo, clone], capture_output=True, text=True)
@@ -200,13 +416,13 @@ def commands(pair):
     out = []
     for label, arm, clone in arms(pair):
         if arm == "PATTERN":
-            settings = PATTERN_SETTINGS
             prompt = COMMANDS[pair["pattern"]] + " " + task
         else:
-            settings = SOLO_SETTINGS
             prompt = ("/code-review " + task) if pair["pattern"] == "P5" else task
+        if pair["pattern"] != "P5" and pair.get("harness", 1) >= 2:
+            prompt += "\n\n" + HARNESS_NOTE
         name = "dogfood-{}-{}".format(pair["id"], label.lower())
-        out.append((label, clone, ["claude", "--bg", "--name", name, "--settings", settings, prompt]))
+        out.append((label, clone, ["claude", "--bg", "--name", name, "--settings", settings(pair, arm), prompt]))
     return out
 
 
@@ -277,13 +493,60 @@ def blind(pair_id, a_output=None, b_output=None, push=True):
     for label, arm in zip("AB", pair["order"]):
         with open(os.path.join(folder, "{}.txt".format(label)), "w") as f:
             f.write(outputs[arm])
+    pair["cost"] = collect_cost(pair)  # recorded now, shown only after judge: the costlier arm is the pattern
     pair["status"] = "blinded"
     pair["blinded"] = now()
     save(pair)
     return pair, folder
 
 
-def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None):
+def parse_tags(tags, arm_of):
+    """["robustness=A", ...] -> {"robustness": "SOLO", ...}"""
+    out = {}
+    for t in tags or []:
+        name, _, side = t.partition("=")
+        if name not in TAGS or side not in arm_of:
+            raise Error("--tag takes NAME=A or NAME=B, NAME one of: {}".format(", ".join(TAGS)))
+        if name in out:
+            raise Error("--tag {} given twice".format(name))
+        out[name] = arm_of[side]
+    return out
+
+
+def parse_salvage(ideas, arm_of, better):
+    """Ideas worth a follow-up from the arm that lost: "text" (the loser's) or "A: text" / "B: text"."""
+    out = []
+    for idea in ideas or []:
+        m = re.match(r"([AB]):\s*(\S.*)$", idea, re.S)
+        if m:
+            side, text = m.group(1), m.group(2).strip()
+        elif better == "tie":
+            raise Error("on a tie, --salvage names its arm: \"A: ...\" or \"B: ...\"")
+        else:
+            side, text = "B" if better == "A" else "A", idea.strip()
+        if not text:
+            raise Error("--salvage needs the idea's text")
+        out.append({"arm": arm_of[side], "idea": text})
+    return out
+
+
+def parse_marks(marks, arm_of, criteria):
+    """["A=1101", "B=1111"] -> {"PATTERN": [True, True, False, True], ...}: one digit per numbered criterion."""
+    if not marks:
+        return None
+    if not criteria:
+        raise Error("--criteria: the task has no numbered criteria")
+    out = {}
+    for m in marks:
+        side, _, bits = m.partition("=")
+        if side not in arm_of or len(bits) != len(criteria) or set(bits) - set("01"):
+            raise Error("--criteria takes A=... and B=..., one 1 (met) or 0 (not met) per criterion: {} digits".format(
+                len(criteria)))
+        out[arm_of[side]] = [c == "1" for c in bits]
+    return out
+
+
+def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None, tags=None, salvage=None, criteria=None):
     pair = load(pair_id)
     if pair["status"] != "blinded":
         raise Error("pair {} is {}: run blind first, and judge only once".format(pair_id, pair["status"]))
@@ -291,10 +554,14 @@ def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None):
     if correct_a not in yn or correct_b not in yn or better not in ("A", "B", "tie"):
         raise Error("--correct-a/--correct-b take y or n; --better takes A, B or tie")
     a, b = pair["order"]
+    arm_of = {"A": a, "B": b}
     pair["judgment"] = {"correct": {a: yn[correct_a], b: yn[correct_b]},
                         "better": {"A": a, "B": b, "tie": "tie"}[better], "why": why, "at": now()}
     if real is not None or false is not None:
         pair["judgment"]["findings"] = {"real": real or 0, "false": false or 0}
+    extra = {"tags": parse_tags(tags, arm_of), "salvage": parse_salvage(salvage, arm_of, better),
+             "criteria": parse_marks(criteria, arm_of, pair.get("criteria"))}
+    pair["judgment"].update({k: v for k, v in extra.items() if v})
     pair["status"] = "judged"
     save(pair)
     return pair
@@ -322,6 +589,17 @@ def close(pair_id, not_counted=None, keep=None):
         for label, _, clone in arms(pair):
             if label != keep:
                 git(clone, "push", "-q", "origin", "--delete", branch(pair_id, label))
+    head = branch(pair_id, keep) if keep else None
+    if keep and pair.get("pr_branch") and pair["pattern"] != "P5":
+        # The pull request takes the branch name the task asked for; the arms only ever saw dogfood/<pair>/a|b.
+        clone = os.path.join(pair["work"], keep.lower())
+        if pair.get("pushed"):
+            git(clone, "push", "-q", "origin", "HEAD:refs/heads/" + pair["pr_branch"])
+            git(clone, "push", "-q", "origin", "--delete", head)
+        else:
+            git(clone, "branch", "-m", pair["pr_branch"])
+        head = pair["pr_branch"]
+    pair["pr_head"] = head
     for label, _, clone in arms(pair):
         if os.path.isdir(clone) and (pair.get("pushed") or pair["pattern"] == "P5" or label != keep):
             shutil.rmtree(clone)
@@ -362,7 +640,28 @@ def decide(pattern, pairs):
     else:
         verdict = "guide only"
     return {"pattern": pattern, "pairs": len(counted), "wins": wins, "losses": losses, "ties": ties,
-            "verdict": verdict}
+            "verdict": verdict, "tokens": token_ratio(counted), "reasons": reasons(counted)}
+
+
+def total_tokens(pair, arm):
+    s = ((pair.get("cost") or {}).get(arm) or {}).get("session")
+    return sum(s["tokens"].values()) if s else 0
+
+
+def token_ratio(pairs):
+    """Median of PATTERN's tokens over SOLO's, over the pairs where both were recorded."""
+    ratios = [total_tokens(p, "PATTERN") / total_tokens(p, "SOLO") for p in pairs
+              if total_tokens(p, "PATTERN") and total_tokens(p, "SOLO")]
+    return statistics.median(ratios) if ratios else None
+
+
+def reasons(pairs):
+    """{tag: {"PATTERN": n, "SOLO": n}}: how often each judge tag favoured each arm."""
+    out = {}
+    for p in pairs:
+        for tag, arm in (p["judgment"].get("tags") or {}).items():
+            out.setdefault(tag, {"PATTERN": 0, "SOLO": 0})[arm] += 1
+    return out
 
 
 def window_closed(pairs, today=None):
@@ -380,8 +679,14 @@ def report(force=False):
         raise Error("the window is still open: the protocol forbids per-pattern totals before it closes "
                     "(--force only to check the tooling, never to look at results)")
     rows = [decide(k, pairs) for k in COMMANDS]
-    lines = ["| Pattern | Pairs | Wins | Losses | Ties | Decision |", "|---|---|---|---|---|---|"]
-    lines += ["| {pattern} | {pairs} | {wins} | {losses} | {ties} | {verdict} |".format(**r) for r in rows]
+    lines = ["| Pattern | Pairs | Wins | Losses | Ties | Decision | Tokens vs SOLO |", "|---|---|---|---|---|---|---|"]
+    lines += ["| {pattern} | {pairs} | {wins} | {losses} | {ties} | {verdict} | {ratio} |".format(
+        ratio="-" if r["tokens"] is None else "{:.1f}x".format(r["tokens"]), **r) for r in rows]
+    tagged = [r for r in rows if r["reasons"]]
+    if tagged:
+        lines += ["", "Reasons (judge tags, favouring PATTERN / SOLO):"]
+        lines += ["- {}: {}".format(r["pattern"], ", ".join("{} {}/{}".format(t, n["PATTERN"], n["SOLO"])
+                                                         for t, n in sorted(r["reasons"].items()))) for r in tagged]
     skipped = sum(1 for p in pairs if p["status"] == "not-counted")
     return "\n".join(lines) + "\n\nNot counted (plugin bugs): {}\n".format(skipped)
 
@@ -399,6 +704,9 @@ def main(argv=None):
     s.add_argument("--test-cmd")
     s.add_argument("--replay", help="commit to replay: both arms start at its parent; its test files are held out")
     s.add_argument("--setup", help="command run in each clone before the arms start (e.g. installing dependencies)")
+    s.add_argument("--branch", help="name of the pull request's branch: close renames the winning branch to it")
+    s.add_argument("--mcp", choices=["approve", "deny"], default="approve",
+                   help="answer for both arms to the repository's .mcp.json servers (default approve)")
     s.add_argument("--no-launch", action="store_true", help="print the two commands instead of launching them")
     b = sub.add_parser("blind")
     b.add_argument("pair_id")
@@ -413,18 +721,27 @@ def main(argv=None):
     j.add_argument("--why", required=True)
     j.add_argument("--real", type=int)
     j.add_argument("--false", type=int)
+    j.add_argument("--tag", action="append", help="why one arm was better: NAME=A|B, NAME one of " + ", ".join(TAGS))
+    j.add_argument("--salvage", action="append",
+                   help="an idea from the losing arm worth a follow-up (\"A: ...\" or \"B: ...\" names the arm)")
+    j.add_argument("--criteria", nargs="+", help="per-criterion marks from blind's checklist: A=1101 B=1111")
     c = sub.add_parser("close")
     c.add_argument("pair_id")
     c.add_argument("--keep", choices=["A", "B", "none"], help="branch to keep (default: the pair's winner)")
     c.add_argument("--not-counted")
+    co = sub.add_parser("cost", help="collect the arms' cost again (shown once the pair is judged)")
+    co.add_argument("pair_id")
     sub.add_parser("list")
     r = sub.add_parser("report")
     r.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "start":
-            pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay, a.setup)
+            pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay, a.setup, a.branch, a.mcp)
             print("Pair {} started at {} in {}.".format(pair["id"], pair["base"][:7], pair["work"]))
+            if pair["mcp"]["servers"]:
+                print("MCP servers in .mcp.json, {} for both arms: {}".format(
+                    {"approve": "approved", "deny": "denied"}[a.mcp], ", ".join(pair["mcp"]["servers"])))
             if a.no_launch:
                 print("Launch both arms now:\n")
                 for label, clone, argv in commands(pair):
@@ -453,30 +770,59 @@ def main(argv=None):
                       "--correct-* says whether each review is free of false blockers.")
             if any((pair.get("tests") or {}).values()):
                 print("Tests ran on both arms; their results stay hidden until you judge.")
+            if pair.get("criteria"):
+                print("\nMark each criterion for A and B before choosing, then pass the marks to judge as "
+                      "--criteria A={0} B={0} (1 met, 0 not):\n".format("1" * len(pair["criteria"])))
+                print(checklist(pair["criteria"]))
+            print("Optional on judge: --tag NAME=A|B (NAME: {}), --salvage \"an idea from the losing arm\".".format(
+                ", ".join(TAGS)))
         elif a.cmd == "judge":
-            pair = judge(a.pair_id, a.correct_a, a.correct_b, a.better, a.why, a.real, a.false)
+            pair = judge(a.pair_id, a.correct_a, a.correct_b, a.better, a.why, a.real, a.false, a.tag, a.salvage,
+                         a.criteria)
             print("Recorded. A was {}, B was {}.".format(*pair["order"]))
             for arm, t in (pair.get("tests") or {}).items():
                 if t:
                     print("{} tests: exit {}".format(arm, t["exit"]))
+            for arm in ("PATTERN", "SOLO"):
+                if pair.get("cost"):
+                    print(describe_cost(arm, pair["cost"].get(arm)))
             win = winner_label(pair)
-            if pair["pattern"] != "P5" and win and pair.get("pushed") and pair.get("pr_base"):
-                print("Branch {} won. Open it as the pull request:".format(win))
-                print("  gh pr create --repo {} --base {} --head {}".format(
-                    github_slug(pair["origin"]) or pair["origin"], pair["pr_base"], branch(pair["id"], win)))
-            elif pair["pattern"] != "P5" and win and pair.get("pr_base"):
-                clone = os.path.join(pair["work"], win.lower())
-                print("Branch {} won (kept local). Push it and open the pull request:".format(win))
-                print("  git -C {} push -u origin {}".format(shlex.quote(clone), branch(pair["id"], win)))
-                print("  gh pr create --repo {} --base {} --head {}".format(
-                    github_slug(pair["origin"] or "") or pair["origin"], pair["pr_base"], branch(pair["id"], win)))
+            repo = github_slug(pair.get("origin") or "") or pair.get("origin")
+            if pair["pattern"] != "P5" and win and pair.get("pr_base"):
+                head = pair.get("pr_branch") or branch(pair["id"], win)
+                steps = []
+                if pair.get("pr_branch"):
+                    steps.append("dogfood.py close {}   (names the winning branch {})".format(a.pair_id, head))
+                if not pair.get("pushed"):
+                    clone = os.path.join(pair["work"], win.lower())
+                    steps.append("git -C {} push -u origin {}".format(shlex.quote(clone), head))
+                steps.append("gh pr create{} --base {} --head {}".format(
+                    " --repo " + repo if repo else "", pair["pr_base"], head))
+                print("Branch {} won{}. Open it as the pull request:".format(
+                    win, "" if pair.get("pushed") else " (kept local)"))
+                for step in steps:
+                    print("  " + step)
             elif pair["pattern"] != "P5" and not win:
                 print("Tie: pick the branch to keep with close --keep A|B (or none).")
-            print("Close it with: dogfood.py close {} (deletes the other branch and the clones)".format(a.pair_id))
+            if not (pair.get("pr_branch") and win and pair["pattern"] != "P5"):
+                print("Close it with: dogfood.py close {} (deletes the other branch and the clones)".format(a.pair_id))
         elif a.cmd == "close":
             pair = close(a.pair_id, a.not_counted, a.keep)
             print("Pair {} {}.".format(a.pair_id, pair["status"]) + (
-                " Kept branch {}.".format(branch(pair["id"], pair["kept"])) if pair.get("kept") else ""))
+                " Kept branch {}.".format(pair["pr_head"]) if pair.get("pr_head") else ""))
+            for s in (pair.get("judgment") or {}).get("salvage") or []:
+                print("Follow-up idea from {}: {}".format(s["arm"], s["idea"]))
+        elif a.cmd == "cost":
+            pair = load(a.pair_id)
+            if pair["status"] == "running":
+                raise Error("pair {} is still running: blind records its cost".format(a.pair_id))
+            pair["cost"] = collect_cost(pair)
+            save(pair)
+            if pair.get("judgment"):
+                for arm in ("PATTERN", "SOLO"):
+                    print(describe_cost(arm, pair["cost"][arm]))
+            else:
+                print("Recorded; shown after judge.")
         elif a.cmd == "list":
             for p in all_pairs():
                 print("{id}  {pattern}  {status}".format(**p))

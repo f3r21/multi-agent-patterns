@@ -1,5 +1,8 @@
 """dogfood.py: pair lifecycle on throwaway repos, blinding, and the pre-registered decision rules. No model calls."""
+import contextlib
 import datetime
+import io
+import json
 import os
 import shutil
 import subprocess
@@ -19,6 +22,8 @@ class Repo(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         os.environ["DOGFOOD_DIR"] = os.path.join(self.tmp, "log")
         self.addCleanup(os.environ.pop, "DOGFOOD_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(self.tmp, "claude")  # never the real ~/.claude
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR")
         self.repo = os.path.join(self.tmp, "proj")
         os.makedirs(self.repo)
         self.write(self.repo, "app.py", "x = 1\n")
@@ -65,7 +70,8 @@ class LifecycleTest(Repo):
             self.assertTrue(os.path.exists(os.path.join(clone, ".ready")))
         cmds = {label: (cwd, argv) for label, cwd, argv in df.commands(pair)}
         by_arm = dict(zip(pair["order"], (cmds["A"], cmds["B"])))
-        self.assertEqual(by_arm["PATTERN"][1][-1], "/multi-agent-patterns:build-verify fix x")
+        self.assertEqual(by_arm["PATTERN"][1][-1], "/multi-agent-patterns:build-verify fix x\n\n" + df.HARNESS_NOTE)
+        self.assertEqual(by_arm["SOLO"][1][-1], "fix x\n\n" + df.HARNESS_NOTE)
         self.assertIn('"multi-agent-patterns@f3r21-agents":false', " ".join(by_arm["SOLO"][1]))
         self.assertNotIn("multi-agent-patterns@f3r21-agents", " ".join(by_arm["PATTERN"][1]))
         for _, argv in cmds.values():
@@ -118,7 +124,7 @@ class LifecycleTest(Repo):
         calls = os.path.join(self.tmp, "calls")
         fake = os.path.join(bindir, "claude")
         with open(fake, "w") as f:
-            f.write('#!/bin/sh\necho "$PWD $*" >> {}\n'.format(calls))
+            f.write('#!/bin/sh\necho "$PWD $1 $2 $3" >> {}\n'.format(calls))
         os.chmod(fake, 0o755)
         old_path = os.environ["PATH"]
         os.environ["PATH"] = bindir + os.pathsep + old_path
@@ -219,6 +225,186 @@ class LifecycleTest(Repo):
         self.assertEqual(df.close(pair["id"], "plugin bug: run_ctl")["status"], "not-counted")
         self.assertFalse(os.path.exists(pair["work"]))
 
+    def settings_by_arm(self, pair):
+        return {arm: json.loads(argv[argv.index("--settings") + 1])
+                for (label, _, argv), arm in zip(df.commands(pair), pair["order"])}
+
+    # #9: a project MCP server must not leave either arm waiting on an approval prompt.
+    def test_mcp_servers_get_the_same_answer_in_both_arms(self):
+        self.write(self.repo, ".mcp.json", '{"mcpServers": {"rust-docs": {"command": "x"}, "db": {"command": "y"}}}')
+        self.commit("mcp")
+        pair = df.start(self.repo, "P1", "t")
+        self.assertEqual(pair["mcp"], {"servers": ["db", "rust-docs"], "answer": "approve"})
+        for arm, s in self.settings_by_arm(pair).items():
+            self.assertEqual(s["enabledMcpjsonServers"], ["db", "rust-docs"])
+            self.assertNotIn("disabledMcpjsonServers", s)
+        self.assertEqual(self.settings_by_arm(pair)["SOLO"]["enabledPlugins"], {df.PLUGIN_ID: False})
+        df.close(pair["id"], "test")
+        pair = df.start(self.repo, "P1", "t", mcp="deny")
+        for s in self.settings_by_arm(pair).values():
+            self.assertEqual(s["disabledMcpjsonServers"], ["db", "rust-docs"])
+            self.assertNotIn("enabledMcpjsonServers", s)
+
+    def test_no_mcp_json_adds_no_mcp_settings(self):
+        pair = df.start(self.repo, "P1", "t")
+        for s in self.settings_by_arm(pair).values():
+            self.assertFalse({"enabledMcpjsonServers", "disabledMcpjsonServers"} & set(s))
+
+    def test_a_broken_mcp_json_is_refused_before_cloning(self):
+        self.write(self.repo, ".mcp.json", "not json")
+        self.commit("broken")
+        with self.assertRaises(df.Error):
+            df.start(self.repo, "P1", "t")
+        self.assertEqual(df.all_pairs(), [])
+
+    # #10: both code arms are told the harness runs the tests; reviews and older pairs are left as they were.
+    def test_harness_note_only_for_code_arms_of_current_harness(self):
+        p5 = df.start(self.repo, "P5", "review")
+        self.assertTrue(all(df.HARNESS_NOTE not in argv[-1] for _, _, argv in df.commands(p5)))
+        old = dict(df.start(self.repo, "P2", "t"))
+        old.pop("harness")
+        self.assertTrue(all(df.HARNESS_NOTE not in argv[-1] for _, _, argv in df.commands(old)))
+
+    # #11: cost per arm, recorded at blind and shown only after judge.
+    def transcript(self, folder, name, entries):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "w") as f:
+            for e in entries:
+                f.write(json.dumps(e) + "\n")
+
+    def assistant(self, mid, ts, inp, out, cache=0, **extra):
+        return dict({"type": "assistant", "timestamp": ts, "message": {"id": mid, "usage": {
+            "input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cache}}}, **extra)
+
+    def test_cost_is_recorded_at_blind_and_shown_after_judge(self):
+        pair = df.start(self.repo, "P1", "fix x", test_cmd="true")
+        clones = self.clones(pair)
+        projects = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects")
+        pdir = os.path.join(projects, df.re.sub(r"[^A-Za-z0-9]", "-", clones["PATTERN"]))
+        self.transcript(pdir, "main.jsonl", [
+            {"type": "user", "timestamp": "2026-12-12T02:39:00Z", "cwd": clones["PATTERN"]},
+            self.assistant("m1", "2026-12-12T02:40:00Z", 100, 5, cache=1000),
+            self.assistant("m1", "2026-12-12T02:40:01Z", 100, 50, cache=1000),  # the same reply, streamed
+            self.assistant("m2", "2026-12-12T03:03:00Z", 10, 20)])
+        self.transcript(os.path.join(pdir, "main", "subagents"), "agent-1.jsonl",
+                        [self.assistant("s1", "2026-12-12T02:50:00Z", 7, 3)])
+        self.transcript(pdir + "--claude-worktrees-w1", "wt.jsonl",
+                        [self.assistant("w1", "2026-12-12T02:55:00Z", 1, 1, isSidechain=True)])
+        # SOLO's folder has another name: found by the cwd its transcripts record.
+        self.transcript(os.path.join(projects, "elsewhere"), "solo.jsonl", [
+            {"type": "user", "timestamp": "2026-12-12T02:39:00Z", "cwd": clones["SOLO"]},
+            self.assistant("x1", "2026-12-12T02:49:00Z", 40, 4)])
+        self.transcript(os.path.join(projects, "unrelated"), "other.jsonl", [
+            {"type": "user", "cwd": "/somewhere/else"}, self.assistant("z", "2026-12-12T01:00:00Z", 9999, 9999)])
+        self.write(clones["PATTERN"], ".team/runs/history/r-1@s.json",
+                   json.dumps({"run_id": "r-1", "pattern": "build-verify", "status": "done", "iterations": 2,
+                               "verdict": {"verdict": "PASS"}}))
+        self.write(clones["PATTERN"], "app.py", "x = 2\n")
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(df.main(["blind", pair["id"], "--no-push"]), 0)
+        self.assertNotIn("tokens", out.getvalue())  # cost would unblind the pair
+        pair = df.load(pair["id"])
+        pat, solo = pair["cost"]["PATTERN"], pair["cost"]["SOLO"]
+        self.assertEqual(pat["session"]["tokens"], {"input_tokens": 118, "output_tokens": 74,
+                                                    "cache_read_input_tokens": 1000,
+                                                    "cache_creation_input_tokens": 0})
+        self.assertEqual((pat["session"]["model_calls"], pat["session"]["sessions"],
+                          pat["session"]["subagents"]), (4, 1, 2))
+        self.assertEqual(pat["session"]["wall_seconds"], 24 * 60)
+        self.assertEqual(pat["runs"], [{"pattern": "build-verify", "status": "done", "rounds": 2,
+                                        "verdict": "PASS"}])
+        self.assertEqual(solo["session"]["tokens"]["input_tokens"], 40)
+        self.assertEqual(solo["runs"], [])
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(df.main(["judge", pair["id"], "--correct-a", "y", "--correct-b", "y", "--better",
+                                      "tie", "--why", "same"]), 0)
+        self.assertIn("PATTERN: 1,118 tokens in (1,000 from cache), 74 out", out.getvalue())
+        self.assertIn("run build-verify done: 2 round(s), verdict PASS", out.getvalue())
+
+    def test_no_transcripts_records_no_session_cost(self):
+        pair = df.start(self.repo, "P2", "t")
+        pair, _ = df.blind(pair["id"], push=False)
+        self.assertEqual(pair["cost"], {"PATTERN": {"session": None, "runs": []},
+                                        "SOLO": {"session": None, "runs": []}})
+        self.assertIn("no transcripts found", df.describe_cost("SOLO", pair["cost"]["SOLO"]))
+
+    # #12: the pull request takes the branch name asked for; the arms keep dogfood/<pair>/a|b.
+    def test_close_names_the_winning_branch_as_asked(self):
+        pair = df.start(self.repo, "P1", "t", pr_branch="feat/52-restore")
+        for _, _, argv in df.commands(pair):
+            self.assertNotIn("feat/52-restore", " ".join(argv))
+        self.write(self.clones(pair)["SOLO"], "app.py", "x = 3\n")
+        pair, _ = df.blind(pair["id"])
+        solo = "A" if pair["order"][0] == "SOLO" else "B"
+        df.judge(pair["id"], "y", "y", solo, "simpler")
+        pair = df.close(pair["id"])
+        self.assertEqual(pair["pr_head"], "feat/52-restore")
+        self.assertEqual(self.remote_branches(), [])  # no dogfood/ branch is left
+        log = subprocess.run(["git", "log", "-1", "--format=%s", "feat/52-restore"], cwd=self.origin,
+                             capture_output=True, text=True)
+        self.assertEqual(log.stdout.strip(), "t")
+
+    def test_close_renames_the_kept_local_branch(self):
+        pair = df.start(self.repo, "P1", "t", pr_branch="feat/x")
+        clones = self.clones(pair)
+        self.write(clones["SOLO"], "app.py", "x = 3\n")
+        pair, _ = df.blind(pair["id"], push=False)
+        df.judge(pair["id"], "y", "y", "A" if pair["order"][0] == "SOLO" else "B", "simpler")
+        df.close(pair["id"])
+        head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=clones["SOLO"],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(head, "feat/x")
+
+    def test_without_branch_the_dogfood_branch_is_kept(self):
+        pair = df.start(self.repo, "P1", "t")
+        pair, _ = df.blind(pair["id"])
+        df.judge(pair["id"], "y", "y", "A", "first")
+        self.assertEqual(df.close(pair["id"])["pr_head"], df.branch(pair["id"], "A"))
+
+    def test_invalid_branch_name_refused(self):
+        with self.assertRaises(df.Error):
+            df.start(self.repo, "P1", "t", pr_branch="bad..name")
+        self.assertEqual(df.all_pairs(), [])
+
+    # #13, #14, #15: tags, salvage and per-criterion marks, stored by arm.
+    def test_judge_records_tags_salvage_and_criteria_by_arm(self):
+        task = "Do it.\n\nSteps:\n1. read\n2. write\n\nCriteria:\n1. first\n2. second\n3. third\n"
+        pair = df.start(self.repo, "P1", task)
+        self.assertEqual(pair["criteria"], ["first", "second", "third"])
+        pair, _ = df.blind(pair["id"], push=False)
+        a, b = pair["order"]
+        pair = df.judge(pair["id"], "y", "y", "A", "a is safer", tags=["robustness=A", "ux=B"],
+                        salvage=["window visible", "A: keep the lock"], criteria=["A=111", "B=101"])
+        j = pair["judgment"]
+        self.assertEqual(j["tags"], {"robustness": a, "ux": b})
+        self.assertEqual(j["salvage"], [{"arm": b, "idea": "window visible"}, {"arm": a, "idea": "keep the lock"}])
+        self.assertEqual(j["criteria"], {a: [True, True, True], b: [True, False, True]})
+
+    def test_judge_refuses_bad_tags_salvage_and_criteria(self):
+        pair = df.start(self.repo, "P1", "1. one\n2. two\n")
+        pair, _ = df.blind(pair["id"], push=False)
+        bad = [dict(tags=["speed=A"]), dict(tags=["ux=C"]), dict(tags=["ux=A", "ux=B"]),
+               dict(criteria=["A=1"]), dict(criteria=["A=12"]), dict(criteria=["C=11"])]
+        for kw in bad:
+            with self.assertRaises(df.Error, msg=kw):
+                df.judge(pair["id"], "y", "y", "A", "w", **kw)
+        with self.assertRaises(df.Error):
+            df.judge(pair["id"], "y", "y", "tie", "w", salvage=["whose?"])
+        self.assertEqual(df.load(pair["id"])["status"], "blinded")  # nothing was recorded
+        pair = df.judge(pair["id"], "y", "y", "tie", "w", salvage=["B: this one"])
+        self.assertNotIn("tags", pair["judgment"])
+
+    def test_criteria_marks_need_numbered_criteria(self):
+        pair = df.start(self.repo, "P1", "no list here")
+        self.assertEqual(pair["criteria"], [])
+        pair, _ = df.blind(pair["id"], push=False)
+        with self.assertRaises(df.Error):
+            df.judge(pair["id"], "y", "y", "A", "w", criteria=["A=1"])
+
     def test_github_slug(self):
         self.assertEqual(df.github_slug("git@github.com:f3r21/x.git"), "f3r21/x")
         self.assertEqual(df.github_slug("https://github.com/f3r21/x"), "f3r21/x")
@@ -252,6 +438,26 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(df.decide("P4", optin[:4])["verdict"], "insufficient data")
         p5 = [dict(p, pattern="P5") for p in optin]
         self.assertEqual(df.decide("P5", p5)["verdict"], "opt-in, guide points to /code-review")
+
+    def test_parse_criteria_takes_the_longest_numbered_list(self):
+        self.assertEqual(df.parse_criteria("1. a\n2. b\n\n1) x\n2) y\n3) z\n4. w"), ["x", "y", "z", "w"])
+        self.assertEqual(df.parse_criteria("1. a\n2. b\n1. c\n2. d"), ["c", "d"])
+        self.assertEqual(df.parse_criteria("2. not a list\nplain"), [])
+
+    def test_report_shows_token_ratio_and_tag_counts(self):
+        def cost(pattern_tokens, solo_tokens):
+            def arm(n):
+                return {"session": {"tokens": dict(dict.fromkeys(df.USAGE, 0), input_tokens=n)}, "runs": []}
+            return {"PATTERN": arm(pattern_tokens), "SOLO": arm(solo_tokens)}
+        pairs = [dict(closed("P1", True, True, "SOLO"), cost=cost(300, 100)),
+                 dict(closed("P1", True, True, "SOLO"), cost=cost(500, 100)),
+                 closed("P1", True, True, "tie")]
+        pairs[0]["judgment"]["tags"] = {"robustness": "SOLO", "ux": "PATTERN"}
+        pairs[1]["judgment"]["tags"] = {"robustness": "SOLO"}
+        row = df.decide("P1", pairs)
+        self.assertEqual(row["tokens"], 4.0)
+        self.assertEqual(row["reasons"], {"robustness": {"PATTERN": 0, "SOLO": 2}, "ux": {"PATTERN": 1, "SOLO": 0}})
+        self.assertIsNone(df.decide("P2", pairs)["tokens"])
 
     def test_report_refused_while_the_window_is_open(self):
         today = datetime.date(2026, 12, 20)
