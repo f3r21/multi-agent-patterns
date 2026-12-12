@@ -28,7 +28,7 @@ const agent = async (prompt, opts) => {
   const r = stub.results[rest.label]
   if (r && r.rank_by_title) {
     const shown = {}
-    for (const m of prompt.matchAll(/<proposal label="([A-Z])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
+    for (const m of prompt.matchAll(/<proposal label="(P[1-5])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
     return { ranking: r.rank_by_title.filter(t => t in shown).map(t => shown[t]), reason: 'stub' }
   }
   return r === undefined ? null : harnessResult(rest.schema, r)
@@ -62,7 +62,7 @@ def calls_by_prefix(out, prefix):
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class ProposeTest(unittest.TestCase):
     def test_default_seats_propose_with_their_model_effort_and_own_stance_only(self):
-        out = run_council(council_args(), {})
+        out = run_council(council_args(), three_proposals())
         proposers = calls_by_prefix(out, "propose:")
         self.assertEqual([c["label"] for c in proposers], ["propose:seat-0", "propose:seat-1", "propose:seat-2"])
         self.assertEqual([(c["model"], c["effort"]) for c in proposers],
@@ -92,7 +92,7 @@ class ProposeTest(unittest.TestCase):
     def test_custom_seats_may_seat_fable(self):
         seats = [{"model": "fable", "effort": "max", "stance": "bold"},
                  {"model": "haiku", "effort": "low", "stance": "cheap"}]
-        out = run_council(council_args(seats=seats), {})
+        out = run_council(council_args(seats=seats), {"propose:seat-0": proposal("T0"), "propose:seat-1": proposal("T1")})
         self.assertEqual([(c["model"], c["effort"]) for c in calls_by_prefix(out, "propose:")],
                          [("fable", "max"), ("haiku", "low")])
 
@@ -147,13 +147,30 @@ class VoteTest(unittest.TestCase):
         self.assertTrue(all("maxLength" not in p for p in call["schema"]["properties"].values()))
         self.assertIn("1500", call["prompt"])
 
-    def test_a_dead_proposer_casts_no_ballot(self):
+    def test_a_failed_seat_gets_one_fresh_agent_under_the_same_seat(self):
         results = three_proposals()
         del results["propose:seat-2"]
+        results["propose:seat-2:retry"] = proposal("T2")
         out = run_council(council_args(), results)
-        self.assertEqual([c["label"] for c in calls_by_prefix(out, "vote:")], ["vote:seat-0", "vote:seat-1"])
-        for call in calls_by_prefix(out, "vote:"):
-            self.assertEqual(call["prompt"].count("<proposal label="), 1)
+        self.assertEqual([c["label"] for c in calls_by_prefix(out, "propose:")],
+                         ["propose:seat-0", "propose:seat-1", "propose:seat-2", "propose:seat-2:retry"])
+        retry = calls_by_prefix(out, "propose:seat-2")
+        self.assertEqual(retry[0]["prompt"], retry[1]["prompt"])
+        self.assertEqual(out["result"]["proposing"], [0, 1, 2])
+
+    def test_a_dead_seat_still_votes_so_two_proposals_do_not_always_tie(self):
+        results = three_proposals()
+        del results["propose:seat-2"]
+        results["vote:seat-2"] = {"rank_by_title": ["T1", "T0"]}
+        out = run_council(council_args(), results)
+        self.assertEqual([c["label"] for c in calls_by_prefix(out, "propose:")],
+                         ["propose:seat-0", "propose:seat-1", "propose:seat-2", "propose:seat-2:retry"])
+        votes = calls_by_prefix(out, "vote:")
+        self.assertEqual([c["label"] for c in votes], ["vote:seat-0", "vote:seat-1", "vote:seat-2"])
+        self.assertEqual([c["prompt"].count("<proposal label=") for c in votes], [1, 1, 2])
+        res = out["result"]
+        self.assertEqual(res["tie_break"], "none")  # seat 2 breaks the 1-1 on merit, not the seed
+        self.assertEqual(res["titles"][res["winner"]], "T1")
 
     def test_fewer_than_two_proposals_means_no_vote(self):
         out = run_council(council_args(), {"propose:seat-0": proposal("T0")})
@@ -163,7 +180,7 @@ class VoteTest(unittest.TestCase):
 
 def shown_order(call):
     import re
-    return re.findall(r'<proposal label="([A-Z])">', call["prompt"])
+    return re.findall(r'<proposal label="(P[1-5])">', call["prompt"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -172,7 +189,7 @@ class LabelTest(unittest.TestCase):
         a = run_council(council_args(seed=3), three_proposals())["result"]["mapping"]
         b = run_council(council_args(seed=3), three_proposals())["result"]["mapping"]
         self.assertEqual(a, b)
-        self.assertEqual(sorted(a), ["A", "B", "C"])
+        self.assertEqual(sorted(a), ["P1", "P2", "P3"])
         self.assertEqual(sorted(e["seat"] for e in a.values()), [0, 1, 2])
 
     def test_other_seeds_give_other_labels(self):
@@ -318,10 +335,10 @@ class SynthesizeTest(unittest.TestCase):
         props = call["schema"]["properties"]
         self.assertNotIn("maxLength", props["decision"])
         for key in ("dissent", "open_questions"):
-            self.assertNotIn("maxItems", props[key])
-            self.assertNotIn("maxLength", props[key]["items"])
+            self.assertEqual(props[key], {"type": "string"})  # no array: the first call kept breaking JSON there
         self.assertIn("about 900 characters", call["prompt"])
-        self.assertIn("1200", call["prompt"])
+        self.assertIn("1600", call["prompt"])
+        self.assertIn("one point per line", call["prompt"])
         self.assertEqual(out["result"]["status"], "decided")
 
     def test_long_dissent_and_open_questions_are_clipped_in_code(self):
@@ -332,15 +349,21 @@ class SynthesizeTest(unittest.TestCase):
             self.assertEqual(len(r[key]), 5)
             self.assertTrue(all(len(t) == 300 for t in r[key]))
 
+    def test_dissent_and_open_questions_as_text_become_lists(self):
+        synth = dict(SYNTH, dissent="- P2 cuts exactly.\n\n* P3 drops stop words.\n", open_questions="")
+        r = run_council(council_args(), dict(three_proposals(), synthesize=synth))["result"]
+        self.assertEqual(r["status"], "decided")
+        self.assertEqual((r["dissent"], r["open_questions"]), (["P2 cuts exactly.", "P3 drops stop words."], []))
+
     def test_an_over_long_decision_is_asked_once_to_shorten_never_truncated(self):
-        long, short = "L" * 1400, "S" * 900
+        long, short = "L" * 1700, "S" * 900
         results = dict(three_proposals(), synthesize=dict(SYNTH, decision=long),
                        **{"synthesize:retry": dict(SYNTH, decision=short)})
         out = run_council(council_args(), results)
         calls = calls_by_prefix(out, "synthesize")
         self.assertEqual([c["label"] for c in calls], ["synthesize", "synthesize:retry"])
         retry = calls[1]
-        self.assertIn("1200", retry["prompt"])
+        self.assertIn("1600", retry["prompt"])
         self.assertIn("winning proposal", retry["prompt"])
         self.assertIn(long, retry["prompt"])
         self.assertEqual((retry["agentType"], retry["effort"]), ("multi-agent-patterns:council-synthesizer", "medium"))
@@ -348,7 +371,7 @@ class SynthesizeTest(unittest.TestCase):
         self.assertEqual((r["status"], r["decision"]), ("decided", short))
 
     def test_an_over_long_decision_twice_leaves_no_decision(self):
-        long = "L" * 1400
+        long = "L" * 1700
         results = dict(three_proposals(), synthesize=dict(SYNTH, decision=long),
                        **{"synthesize:retry": dict(SYNTH, decision=long)})
         r = run_council(council_args(), results)["result"]
@@ -360,11 +383,11 @@ class SynthesizeTest(unittest.TestCase):
         results = {"propose:seat-{}".format(i): proposal("T{} ".format(i) + big, big, big, big) for i in range(5)}
         shown_titles = [("T{} ".format(i) + big)[:119] + "…" for i in range(5)]  # clipped to 120 characters
         results.update({"vote:seat-{}".format(i): {"rank_by_title": shown_titles} for i in range(5)})
-        results["synthesize"] = {"decision": "d" * 1200, "dissent": [big] * 20, "open_questions": [big] * 20}
+        results["synthesize"] = {"decision": "d" * 1600, "dissent": [big] * 20, "open_questions": [big] * 20}
         r = run_council(council_args(seats=seats), results)["result"]
         self.assertEqual(r["status"], "decided")
         self.assertLess(len(json.dumps(r)), 7000)
-        self.assertLessEqual(len(r["decision"]), 1200)
+        self.assertLessEqual(len(r["decision"]), 1600)
         self.assertLessEqual(len(r["dissent"]), 5)
 
 

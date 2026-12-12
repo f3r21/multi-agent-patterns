@@ -55,6 +55,8 @@ Facts that shape the mechanism:
   - Only in a `super-team` run. At most 20 notes of at most 500 characters, one line each, with no shell operators (the gate already refuses `; & | < > \` $(` and newlines). Stored in `run.notes`.
 - **When.** At `run_ctl end` and at `SessionEnd` of a `super-team` run, `lib/coordinator.py` renders it from the run state and the diff hash at that moment.
 - **Where.** `.team/runs/artifacts/<run_id>/COORDINATOR.md`, then copied to `<root>/COORDINATOR.md` (untracked, overwritten). The run has ended, so the copy cannot invalidate a PASS.
+
+> **Amendment (2026-12-12).** No root copy any more. The release smoke test (`scripts/smoke.py`, js-super-team on `@sindresorhus/slugify`) showed the root copy breaking the user's own checks: `npm test` runs `xo`, which lints Markdown, and failed on `COORDINATOR.md`; the file also shows as untracked in `git status`. `lib/coordinator.py` now writes only `.team/runs/artifacts/<run_id>/COORDINATOR.md` (ignored through `.team/.gitignore`), and `run_ctl end` prints its path and its text, because the lead cannot read `.team/`. The `ROOT_FILES` exclusions and the Edit/Write block on a root `COORDINATOR.md` stay, for copies left by earlier versions. Tests: `test_coordinator.py`, `WriteAtEndTest` (the artifact is written, no root file, and `run_ctl end` prints both). The `super-team-mechanics` eval no longer checks for the root file.
 - **Template** (English):
   - title with the computed status; pattern, `run_id`, date;
   - *Original task*: `run.original_task` (recorded at the first council launch) verbatim, in a fenced block longer than any backtick run inside it;

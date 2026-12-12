@@ -217,7 +217,8 @@ class StatusCommandTest(RunCtlCase):
 
 
 class WriteAtEndTest(RunCtlCase):
-    """COORDINATOR.md is written when a super-team run ends: under .team/runs/artifacts/ and at the root."""
+    """COORDINATOR.md is written when a super-team run ends, under .team/runs/artifacts/ only: a root copy would
+    show up in the user's git status and lint (ADR-0007 amendment, 2026-12-12)."""
 
     def paths(self, run_id):
         return (os.path.join(self.root, ".team", "runs", "artifacts", run_id, "COORDINATOR.md"),
@@ -225,17 +226,20 @@ class WriteAtEndTest(RunCtlCase):
 
     def assertWritten(self, run_id):
         artifact, root_copy = self.paths(run_id)
-        with open(artifact) as a, open(root_copy) as b:
+        with open(artifact) as a:
             text = a.read()
-            self.assertEqual(text, b.read())
         self.assertTrue(text.startswith("# COORDINATOR: IN PROGRESS\n"))
+        self.assertFalse(os.path.exists(root_copy))
+        return text
 
     def test_run_ctl_end_writes_it(self):
         run = self.start_run(pattern="super-team")
         r = self.run_ctl("end", "--session", S1)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("COORDINATOR.md", r.stdout)
-        self.assertWritten(run["run_id"])
+        text = self.assertWritten(run["run_id"])
+        # The lead cannot read .team/ (gate_control_files), so run_ctl end prints the path and the report.
+        self.assertIn(self.paths(run["run_id"])[0], r.stdout)
+        self.assertIn(text, r.stdout)
 
     def test_session_end_writes_it(self):
         run = self.start_run(pattern="super-team")

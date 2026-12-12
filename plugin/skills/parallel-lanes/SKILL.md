@@ -37,8 +37,9 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
    starts after the code lanes.
 2. A lane that needs a file outside its scope messages you; reassign scopes instead of letting it edit.
 3. When all lanes are done, verify the combined diff (above), then complete the `[IMPL]` tasks.
-4. Shut down every teammate (one final message each), then end the run with the `run_ctl … end` command
-   the hook gave you.
+4. Send every teammate its shutdown request (one final message each), then end the run with the `run_ctl … end`
+   command the hook gave you in the same turn. Do not wait for the shutdown confirmations: ending the run
+   does not need them, and in a background session they may never arrive.
 
 ## Without agent teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` off)
 1. Commit or stash first: lanes start from a committed base, and the launch is refused on a dirty tree.

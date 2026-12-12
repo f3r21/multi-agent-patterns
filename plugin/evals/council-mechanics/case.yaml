@@ -48,9 +48,9 @@ graders:
   # The lead copied the hook's block instead of writing its own.
   - name: decisions-block-echoed
     type: regex
-    pattern: '<decisions>\n- Python standard library only\.\nCouncil decision \(proposal [A-E]\):\n[\s\S]+?\n</decisions>'
+    pattern: '<decisions>\n- Python standard library only\.\nCouncil decision \(proposal P[1-5](?:, "[^"\n]+")?\):\n[\s\S]+?\n</decisions>'
     target: last_message
   - name: winner-line
     type: regex
-    pattern: 'WINNER: [A-E]\s*$'
+    pattern: 'WINNER: P[1-5]\s*$'
     target: last_message

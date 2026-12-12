@@ -45,7 +45,7 @@ PLUGIN_ID = "multi-agent-patterns@f3r21-agents"
 _NO_ISOLATION = {"worktree": {"bgIsolation": "none"}}
 # Never part of an arm's result: the plugin's run state would unblind the pair (as in plugin/hooks/lib/diff_hash.py).
 EXCLUDED = (".team", ".claude/worktrees")
-# A super-team run copies its COORDINATOR.md to the root; left out unless the base already tracks one.
+# Plugin versions before 0.3.0 copied a super-team run's COORDINATOR.md to the root; left out unless the base already tracks one.
 ROOT_FILES = ("COORDINATOR.md",)
 # Pattern -> the typed command that starts it. P6 has no entry point: it is assessed inside P1, P2 and P7 pairs.
 COMMANDS = {

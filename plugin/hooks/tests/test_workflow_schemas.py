@@ -45,7 +45,7 @@ const agent = async (prompt, opts) => {
   const r = stub.results[opts.label]
   if (r && r.rank_by_title) {
     const shown = {}
-    for (const m of prompt.matchAll(/<proposal label="([A-Z])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
+    for (const m of prompt.matchAll(/<proposal label="(P[1-5])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
     return { ranking: r.rank_by_title.filter(t => t in shown).map(t => shown[t]), reason: 'stub' }
   }
   return r === undefined ? null : r

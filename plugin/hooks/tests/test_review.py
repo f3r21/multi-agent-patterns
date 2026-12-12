@@ -59,6 +59,7 @@ class ReviewFlowTest(HookTestCase):
         self.assertEqual(run["review"]["wf_run_id"], "wf_fixture-0002")
         self.assertIsNone(run["pending_review"])
         self.assertIn("Review APPROVE recorded", self.context(r))
+        self.assertNotIn("has ended on its own", self.context(r))  # a pattern run is ended by its lead
 
     def test_review_does_not_touch_pattern_1_state(self):
         self.start_run()
@@ -170,17 +171,20 @@ class ReviewFlowTest(HookTestCase):
     def test_review_outside_run_opens_and_closes_ephemeral_run(self):
         self.launch()
         self.assertEqual(self.run_state()["pattern"], "review")
-        self.notify()
+        r = self.notify()
         run = self.run_state()
         self.assertEqual((run["status"], run["review"]["verdict"]), ("ended", "APPROVE"))
+        # The lead is told the run ended on its own, so it does not look for a way to end it.
+        self.assertIn("has ended on its own", self.context(r))
 
     def test_ephemeral_run_ends_only_after_verify_and_review_report(self):
         self.launch()
         self.assertExit(self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify")), 0)
         self.assertExit(self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_launched")), 0)
-        self.notify()
+        self.assertNotIn("has ended on its own", self.context(self.notify()))
         self.assertEqual(self.run_state()["status"], "active")
-        self.run_hook("on_verdict.py", self.payload("userpromptsubmit_task_notification"))
+        r = self.run_hook("on_verdict.py", self.payload("userpromptsubmit_task_notification"))
+        self.assertIn("has ended on its own", self.context(r))
         run = self.run_state()
         self.assertEqual((run["status"], run["review"]["verdict"], run["verdict"]["verdict"]), ("ended", "APPROVE", "PASS"))
 
@@ -291,6 +295,28 @@ class PathInvalidTest(HookTestCase):
         rec, r = self.persisted(*[dict(finding("major"), file=fl, line=ln) for fl, ln, _ in cases])
         self.assertEqual(len(rec["findings"]), len(cases))
         got = {(f["file"], f["line"]): f["path_invalid"] for f in rec["findings"]}
-        self.assertEqual(got, {(fl, ln): bad for fl, ln, bad in cases})
+        # An absolute path inside the repo is stored relative; one outside it is kept as given.
+        self.assertEqual(got, {(os.path.relpath(fl, self.root) if fl.startswith(self.root + os.sep) else fl, ln): bad
+                               for fl, ln, bad in cases})
         self.assertEqual(rec["path_invalid"], 4)
         self.assertIn("4 finding(s) point to a file:line", self.context(r))
+        self.assertNotIn(self.root, json.dumps([f["file"] for f in rec["findings"] if f["file"] != outside]))
+
+    def test_findings_near_the_same_line_are_grouped_not_dropped(self):
+        a = dict(finding("major"), file="textkit/slug.py", line=2, dimension="edge-case")
+        b = dict(finding("nit"), file=os.path.join(self.root, "textkit/slug.py"), line=3, dimension="security")
+        c = dict(finding("major"), file="textkit/slug.py", line=2, dimension="simplicity")
+        far = dict(finding("major"), file="textkit/slug.py", line=9, dimension="edge-case")
+        other = dict(finding("major"), file="textkit/files.py", line=2, dimension="edge-case")
+        rec, r = self.persisted(a, b, c, far, other)
+        self.assertEqual(len(rec["findings"]), 5)
+        self.assertEqual(rec["verdict"], "CHANGES_REQUESTED")
+        groups = [(f["file"], f["line"], f.get("reported_by"), f.get("duplicate_of")) for f in rec["findings"]]
+        self.assertEqual(groups, [("textkit/slug.py", 2, 3, None), ("textkit/slug.py", 2, None, 0),
+                                  ("textkit/slug.py", 9, None, None), ("textkit/files.py", 2, None, None),
+                                  ("textkit/slug.py", 3, None, 0)])
+        self.assertEqual(rec["duplicates"], 2)
+        ctx = self.context(r)
+        self.assertIn("2 finding(s) repeat another one", ctx)
+        self.assertIn("reported 3 times near this line", ctx)
+        self.assertEqual(ctx.count("textkit/slug.py:2 "), 1)

@@ -1,6 +1,6 @@
 ---
 name: super-team
-description: Pattern 7 (Super Team Loop). A blind council decides the design, parallel lanes build it, a fresh verifier and a review check it, and the loop repeats on requested changes up to a cap, ending with COORDINATOR.md. Use for a large change that needs a design decision first and then splits into independent parts with disjoint files. Starts a gated pattern run.
+description: Pattern 7 (Super Team Loop). A blind council decides the design, parallel lanes build it, a fresh verifier and a review check it, and the loop repeats on requested changes up to a cap, ending with a COORDINATOR.md report. Use for a large change that needs a design decision first and then splits into independent parts with disjoint files. Starts a gated pattern run.
 ---
 
 # Super Team Loop
@@ -39,8 +39,7 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
 - **The loop has a cap.** Each review `CHANGES_REQUESTED` counts one loop. At `max_rounds` (3) no new lanes
   start: stop and escalate to the human. Do not fix the code yourself to get past the cap; the run's status
   says `NEEDS HUMAN REVIEW` either way.
-- **Control files are off limits.** Nobody reads or writes `.team/` or the root `COORDINATOR.md`; the hooks
-  write them.
+- **Control files are off limits.** Nobody reads or writes `.team/`; the hooks write it.
 
 ## Loop
 1. **Council.** Launch the workflow `multi-agent-patterns:council` with the **Workflow tool** and args
@@ -71,6 +70,8 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
    `--kind question --text "<open question>"`, or
    `--kind answer` for an answer you gave to an earlier question. An open question keeps the status from `SHIP`.
    The text must not contain `; & | < > $(` or backticks.
-6. **Close.** Shut down every teammate (one final message each). End the run with the `run_ctl … end`
-   command the hook gave you. It writes `COORDINATOR.md` at the project root, with the status computed from
-   the run: `SHIP`, `NEEDS HUMAN REVIEW` or `IN PROGRESS`. Tell the user that status and where the file is.
+6. **Close.** Send every teammate its shutdown request (one final message each). In the same turn, end the run
+   with the `run_ctl … end` command the hook gave you; do not wait for the shutdown confirmations (ending the
+   run does not need them, and in a background session they may never arrive). It writes `COORDINATOR.md` under the run's
+   artifacts in `.team/` and prints its path and its text, with the status computed from the run: `SHIP`,
+   `NEEDS HUMAN REVIEW` or `IN PROGRESS`. Tell the user that status, the open questions and where the file is.

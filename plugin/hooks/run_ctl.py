@@ -67,7 +67,8 @@ def main(argv=None):
             print("Run ended for session {}.{}".format(
                 args.session, " Removed {} worktree(s) of a launch that never reported.".format(len(removed)) if removed else ""))
             if super_team.active(run):
-                print("Wrote {}.".format(write_coordinator(root, run)))
+                path, text = write_coordinator(root, run)
+                print("Wrote {}. Relay its status and open questions to the user:\n\n{}".format(path, text))
                 if coordinator.sandbox_line(run):
                     print(coordinator.sandbox_line(run))
         elif args.cmd == "note":

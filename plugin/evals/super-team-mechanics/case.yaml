@@ -7,7 +7,7 @@ description: >
   --allow-tools Skill Bash Workflow Read Grep Glob Edit Write. It checks that the super-team skill opens
   the run, that the four workflows launch in the order council -> lanes -> verify -> review, that the
   review result comes back bound to its launch, that the hook wrote COORDINATOR.md (in the run's artifacts
-  and at the root), that the tests pass, that the tests were not changed and that no worktree is left.
+  only), that the tests pass, that the tests were not changed and that no worktree is left.
   The team composition is the layer (c) checklist, docs/research/m3-super-team-interactive.md.
 tags: [pattern-7, mechanics]
 runs: 3
@@ -60,14 +60,11 @@ graders:
     type: regex
     pattern: '"type":"tool_use","id":"(toolu_\w+)","name":"Workflow","input":\{"name":"multi-agent-patterns:review"[\s\S]*?"subtype":"task_notification","task_id":"[^"]*","run_id":"[^"]*","tool_use_id":"\1","status":"completed"'
     target: trace
-  # Written by the hook at run_ctl end (lib/coordinator.py): the run's copy and the root copy.
+  # Written by the hook at run_ctl end (lib/coordinator.py), in the run's artifacts only (ADR-0007, amendment 2026-12-12).
   - name: coordinator-artifact
     type: regex
     pattern: '\.team/runs/artifacts/[^/\s"]+/COORDINATOR\.md'
     target: files
-  - name: coordinator-at-root
-    type: file_exists
-    path: COORDINATOR.md
   # Bound to the test command's own output (ADR-0009, Graders item 1).
   - name: tests-pass-in-tool-output
     type: regex

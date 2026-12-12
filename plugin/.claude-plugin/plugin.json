@@ -2,7 +2,7 @@
   "name": "multi-agent-patterns",
   "displayName": "Multi-Agent Patterns",
   "description": "Seven research-backed multi-agent patterns for Claude Code (builder+verifier, parallel lanes, best-of-N, blind council, specialist reviewers, verbatim handoff, super-team loop), enforced with hooks.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "Fernando Ramírez Arredondo",
     "url": "https://github.com/f3r21"

@@ -6,7 +6,11 @@ re-validates every ballot, re-counts Borda and the tie-break, and records a deci
 of it matches what plugin/workflows/council.js reported. Labels and tally must match council.js."""
 
 NAME = "council"
-LETTERS = "ABCDE"
+# Labels shown to voters. Not letters: a question often lists its options as A), B), C), and the smoke test
+# (2026-12-12) saw "proposal A" taken for option B. LEGACY_LABELS is what plugin versions before 0.3.0 used;
+# a result that carries them (a council launched before an update) is still re-counted with them.
+LABELS = ("P1", "P2", "P3", "P4", "P5")
+LEGACY_LABELS = ("A", "B", "C", "D", "E")
 MASK = 0xFFFFFFFF
 MODELS = ("opus", "sonnet", "haiku", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -69,30 +73,36 @@ def shuffle(items, seed):
     return out
 
 
-def labels(seed, proposing):
-    """{label: seat}: the proposing seats, shuffled with the seed, get A, B, C... in that order."""
-    return {LETTERS[k]: seat for k, seat in enumerate(shuffle(proposing, seed))}
+def labels(seed, proposing, names=LABELS):
+    """{label: seat}: the proposing seats, shuffled with the seed, get P1, P2, P3... in that order."""
+    return {names[k]: seat for k, seat in enumerate(shuffle(proposing, seed))}
+
+
+def label_scheme(result):
+    """The label names a result uses: LEGACY_LABELS only when every mapping key is a legacy letter."""
+    keys = list((result.get("mapping") or {}).keys()) if isinstance(result, dict) else []
+    return LEGACY_LABELS if keys and all(k in LEGACY_LABELS for k in keys) else LABELS
 
 
 MIN_BALLOTS = 2
 
 
-def tally(seed, proposing, ballots):
+def tally(seed, proposing, ballots, names=LABELS, voters=None):
     """The vote as council.js counts it, from the hook's own label mapping. ballots: [{voter, ranking}].
     A ballot is valid only if it ranks every other label exactly once and never the voter's own; a
     proposing seat with no ballot (or two) counts as one invalid ballot. Borda: with k labels on a
     ballot the first gets k points. Ties: most first places, then the seeded order."""
-    mapping = labels(seed, proposing)
+    mapping = labels(seed, proposing, names)
     label_of = {seat: label for label, seat in mapping.items()}
     names = sorted(mapping)
     scores = {l: 0 for l in names}
     firsts = {l: 0 for l in names}
     records = []
-    for seat in proposing:
+    for seat in proposing if voters is None else voters:
         mine = [b for b in ballots if isinstance(b, dict) and b.get("voter") == seat]
         raw = mine[0].get("ranking") if len(mine) == 1 else None
         ranking = [str(l) for l in raw] if isinstance(raw, list) else None
-        others = [l for l in names if l != label_of[seat]]
+        others = [l for l in names if l != label_of.get(seat)]
         valid = (ranking is not None and len(ranking) == len(others) and len(set(ranking)) == len(ranking)
                  and all(l in others for l in ranking))
         if valid:
@@ -119,7 +129,7 @@ def tally(seed, proposing, ballots):
 
 
 STATUSES = ("decided", "too_few_proposals", "no_quorum", "no_synthesis")
-DECISION_CHARS = 1200
+DECISION_CHARS = 1600  # must match council.js, which says why
 RECOUNTED = ("ballots", "invalid_ballots", "scores", "first_places", "winner", "tie_break")
 SEED_QUESTION = ("Council tied on Borda and first places; winner chosen by seed. "
                  "Confirm or pick another proposal.")
@@ -157,10 +167,15 @@ def decision_problem(decision):
     return None
 
 
-def decisions_block(previous, winner, decision):
-    """The exact <decisions> block every later handoff copies (ADR-0004; required verbatim by ADR-0007)."""
-    lines = ([previous.strip("\n")] if previous.strip() else []) + [
-        "Council decision (proposal {}):".format(winner), decision.strip("\n")]
+def _title(title):
+    return " ".join(title.split()) if isinstance(title, str) and title.strip() else None
+
+
+def decisions_block(previous, winner, decision, title=None):
+    """The exact <decisions> block every later handoff copies (ADR-0004; required verbatim by ADR-0007).
+    The winner is named by its title too, so a label is never read as one of the question's options."""
+    head = "Council decision (proposal {}{}):".format(winner, ', "{}"'.format(_title(title)) if _title(title) else "")
+    lines = ([previous.strip("\n")] if previous.strip() else []) + [head, decision.strip("\n")]
     return "<decisions>\n{}\n</decisions>".format("\n".join(lines))
 
 
@@ -182,7 +197,10 @@ def process(pending, completed, result, status_text, truncated=False):
     if result["status"] == "too_few_proposals":
         return ({"status": "too_few_proposals", "proposing": result["proposing"]},
                 "Council: fewer than 2 seats proposed. " + RELAUNCH)
-    recount = tally(pending["seed"], result["proposing"], result["ballots"])
+    scheme = label_scheme(result)
+    # Since 0.3.0 every seat votes (a seat without a proposal on all of them); before, only proposing seats.
+    voters = list(range(len(seats))) if scheme is LABELS else None
+    recount = tally(pending["seed"], result["proposing"], result["ballots"], scheme, voters)
     wrong = [] if {l: e.get("seat") if isinstance(e, dict) else None for l, e in result["mapping"].items()} \
         == recount["mapping"] else ["mapping"]
     wrong += [k for k in RECOUNTED if result.get(k) != recount[k]]
@@ -209,14 +227,17 @@ def process(pending, completed, result, status_text, truncated=False):
     if recount["tie_break"] == "seed":
         # No real consensus: the human confirms, so Pattern 7 cannot report SHIP on a coin flip.
         questions.append(SEED_QUESTION)
-    block = decisions_block(pending.get("decisions") or "", recount["winner"], decision)
+    titles = result.get("titles") if isinstance(result.get("titles"), dict) else {}
+    title = _title(titles.get(recount["winner"]))
+    block = decisions_block(pending.get("decisions") or "", recount["winner"], decision, title)
     record = dict(facts, status="decided", decision=decision, dissent=list(result["dissent"]),
                   open_questions=questions, titles=result.get("titles"), original_task=pending["original_task"],
                   question=pending["question"], decisions_block=block)
     win = facts["mapping"][recount["winner"]]
-    message = ("Council decided: proposal {} (seat {}, {}/{}), Borda {}, tie-break {}.{} Use this block verbatim "
+    message = ("Council decided: proposal {}{} (seat {}, {}/{}), Borda {}, tie-break {}.{} Proposal labels are "
+               "the council's own, not the question's options. Use this block verbatim "
                "as the <decisions> of every later handoff; do not retype or edit it:\n{}".format(
-                   recount["winner"], win["seat"], win["model"], win["effort"],
+                   recount["winner"], ' "{}"'.format(title) if title else "", win["seat"], win["model"], win["effort"],
                    ", ".join("{} {}".format(l, p) for l, p in sorted(recount["scores"].items())),
                    recount["tie_break"],
                    " Open questions for the human: {}".format(" | ".join(questions)) if questions else "", block))

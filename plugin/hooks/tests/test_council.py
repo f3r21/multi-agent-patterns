@@ -36,8 +36,11 @@ class MatchesWorkflowTest(unittest.TestCase):
         del dead_voter["vote:seat-1"]
         no_quorum = three_proposals()
         del no_quorum["vote:seat-0"], no_quorum["vote:seat-1"]
+        dead_proposer = three_proposals()
+        del dead_proposer["propose:seat-1"]
+        dead_proposer["vote:seat-1"] = {"rank_by_title": ["T2", "T0"]}
         out = [(council_args(), three_proposals()), (council_args(seats=seats_n(4)), four),
-               (council_args(), dead_voter), (council_args(), no_quorum)]
+               (council_args(), dead_voter), (council_args(), no_quorum), (council_args(), dead_proposer)]
         out += [(council_args(seed=seed), tie) for seed in range(1, 6)]
         return out
 
@@ -45,7 +48,8 @@ class MatchesWorkflowTest(unittest.TestCase):
         for args, results in self.scenarios():
             r = run_council(args, results)["result"]
             ballots = [{"voter": b["voter"], "ranking": b["ranking"]} for b in r["ballots"]]
-            mine = council.tally(args["seed"], r["proposing"], ballots)
+            seat_count = len(args.get("seats") or DEFAULT_SEATS)
+            mine = council.tally(args["seed"], r["proposing"], ballots, voters=list(range(seat_count)))
             for key in ("ballots", "invalid_ballots", "scores", "first_places", "winner", "tie_break"):
                 self.assertEqual(mine[key], r[key], (key, args["seed"]))
 
@@ -136,9 +140,23 @@ class NotificationTest(CouncilHookCase):
         self.assertEqual(run["status"], "ended")
         return run
 
+    def test_a_seat_without_a_proposal_votes_and_its_ballot_is_recounted(self):
+        results = dict(three_proposals(), synthesize=SYNTH)
+        del results["propose:seat-1"]
+        results["vote:seat-1"] = {"rank_by_title": ["T2", "T0"]}
+        result = self.council_result(results)
+        self.assertEqual(len(result["mapping"]), 2)
+        self.assertExit(self.launch(council_args()), 0)
+        r = self.notify(result)
+        rec = self.ended_run()["council"]
+        self.assertEqual((rec["status"], rec["tie_break"], rec["invalid_ballots"]), ("decided", "none", 0))
+        self.assertEqual(result["titles"][rec["winner"]], "T2")
+        self.assertIn('"T2"', self.context(r))
+
     def test_a_matching_result_is_recorded_as_the_decision(self):
         r, result = self.decide()
         run = self.ended_run()
+        self.assertIn("has ended on its own", self.context(r))
         rec = run["council"]
         self.assertEqual(rec["status"], "decided")
         self.assertEqual((rec["winner"], rec["tie_break"], rec["scores"]),
@@ -160,17 +178,20 @@ class NotificationTest(CouncilHookCase):
 
     def test_the_exact_decisions_block_is_handed_back(self):
         r, result = self.decide()
-        block = ("<decisions>\n- stdlib only\nCouncil decision (proposal {}):\nKeep the cache in textkit/cache.py.\n"
-                 "</decisions>".format(result["winner"]))
+        # The winner is named by title too, so its label is never read as one of the question's options.
+        block = ("<decisions>\n- stdlib only\nCouncil decision (proposal {}, \"{}\"):\nKeep the cache in textkit/cache.py.\n"
+                 "</decisions>".format(result["winner"], result["titles"][result["winner"]]))
         self.assertEqual(self.run_state()["council"]["decisions_block"], block)
         self.assertIn(block, self.context(r))
         self.assertIn("verbatim", self.context(r))
+        self.assertIn("not the question's options", self.context(r))
+        self.assertTrue(result["winner"].startswith("P"))
 
     def test_without_earlier_decisions_the_block_holds_only_the_council_decision(self):
         r, result = self.decide(decisions=None)
         self.assertEqual(self.run_state()["council"]["decisions_block"],
-                         "<decisions>\nCouncil decision (proposal {}):\nKeep the cache in textkit/cache.py.\n"
-                         "</decisions>".format(result["winner"]))
+                         "<decisions>\nCouncil decision (proposal {}, \"{}\"):\nKeep the cache in textkit/cache.py.\n"
+                         "</decisions>".format(result["winner"], result["titles"][result["winner"]]))
 
     def forged(self, change):
         result = self.council_result()
@@ -218,7 +239,7 @@ class NotificationTest(CouncilHookCase):
         self.assertRejected(self.forged(change), "decision")
 
     def test_an_off_schema_result_is_rejected(self):
-        self.assertRejected({"winner": "A"}, "schema")
+        self.assertRejected({"winner": "P1"}, "schema")
 
     def test_a_notification_for_another_launch_is_ignored(self):
         self.assertExit(self.launch(council_args()), 0)
@@ -326,7 +347,8 @@ RUN3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "cou
 
 
 class Run3RegressionTest(CouncilHookCase):
-    """council-mechanics run 3 (2026-12-02): the workflow decided with a 1200-character decision, but the
+    """council-mechanics run 3 (2026-12-02), recorded with the letter labels of versions before 0.3.0 (so it also
+    covers label_scheme()): the workflow decided with a 1200-character decision, but the
     task-notification escapes < and > inside <result> (`<root>` arrived as `&lt;root&gt;`), so the hook
     read 1206 characters and rejected the council. Fixtures: the real workflow record and notification."""
     LAUNCH = "toolu_01PGXZqeYS131DgRMwraJ8Hu"
@@ -390,14 +412,14 @@ class DecisionLengthTest(unittest.TestCase):
         return dict(r, decision=decision)
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
-    def test_1200_code_points_pass_whatever_their_bytes(self):
-        for decision in ("a" * 1200, "é" * 1200, "😀" * 1200, "a" * 1199 + "…"):
+    def test_1600_code_points_pass_whatever_their_bytes(self):
+        for decision in ("a" * 1600, "é" * 1600, "😀" * 1600, "a" * 1599 + "…"):
             record, _ = council.process(self.pending(), True, self.result_with(decision), "completed")
             self.assertEqual(record["status"], "decided", (len(decision.encode()), record.get("reason")))
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_reason_says_what_is_wrong_with_the_decision_and_keeps_its_length(self):
-        cases = {None: ("missing", None), "  ": ("empty", 2), "a" * 1201: ("over the 1200-character cap (1201 characters)", 1201)}
+        cases = {None: ("missing", None), "  ": ("empty", 2), "a" * 1601: ("over the 1600-character cap (1601 characters)", 1601)}
         for decision, (reason, length) in cases.items():
             with self.subTest(decision=None if decision is None else len(decision)):
                 result = self.result_with(decision)

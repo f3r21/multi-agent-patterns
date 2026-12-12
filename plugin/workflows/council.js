@@ -84,11 +84,15 @@ function proposerPrompt(seat) {
 }
 
 phase('Propose')
-const proposals = await parallel(seats.map((seat, i) => () =>
-  agent(proposerPrompt(seat), {
+// A seat whose agent fails (the harness gives up after repeated schema errors) gets one fresh agent, under the
+// same seat index, before it is dropped: a lost seat leaves 2 proposals (smoke test 2026-12-12, js-council).
+const proposals = await parallel(seats.map((seat, i) => async () => {
+  const opts = {
     label: `propose:seat-${i}`, phase: 'Propose', agentType: 'multi-agent-patterns:council-seat',
     model: seat.model, effort: seat.effort, schema: PROPOSAL_SCHEMA,
-  })))
+  }
+  return (await agent(proposerPrompt(seat), opts)) || agent(proposerPrompt(seat), { ...opts, label: `${opts.label}:retry` })
+}))
 
 // Anonymize in code: no agent relays or paraphrases a proposal (teams-lab T4).
 const words = MODEL_WORDS.concat(seats.map(s => s.stance.trim()))
@@ -101,9 +105,11 @@ const proposing = seats.map((_, i) => i).filter(i => proposals[i])
 if (proposing.length < 2) {
   return { status: 'too_few_proposals', seed: args.seed, proposing, redactions, winner: null, decision: null }
 }
-const LETTERS = 'ABCDE'
+// Not letters: questions often list their options as A), B), C) (smoke test 2026-12-12). Must match LABELS in
+// plugin/hooks/lib/council.py.
+const LABELS = ['P1', 'P2', 'P3', 'P4', 'P5']
 const labelOf = {}
-shuffle(proposing, args.seed).forEach((seat, k) => { labelOf[seat] = LETTERS[k] })
+shuffle(proposing, args.seed).forEach((seat, k) => { labelOf[seat] = LABELS[k] })
 const labels = proposing.map(i => labelOf[i]).sort()
 const shown = {}
 for (const i of proposing) {
@@ -128,8 +134,11 @@ function rotate(items, n) {
   return items.slice(k).concat(items.slice(0, k))
 }
 
+// Every seat votes, a seat without a proposal on all of them. With only proposing seats voting, 2 proposals
+// always tie (each voter can rank only the other one) and the seed decides (smoke test 2026-12-12).
 phase('Vote')
-const ballots = await parallel(proposing.map((seat, pos) => () => {
+const voters = seats.map((_, i) => i)
+const ballots = await parallel(voters.map((seat, pos) => () => {
   const others = rotate(labels.filter(l => l !== labelOf[seat]), pos)
   return agent(voterPrompt(others), {
     label: `vote:seat-${seat}`, phase: 'Vote', agentType: 'multi-agent-patterns:council-seat',
@@ -150,7 +159,7 @@ const ballots = await parallel(proposing.map((seat, pos) => () => {
 const MIN_BALLOTS = 2
 const scores = Object.fromEntries(labels.map(l => [l, 0]))
 const firstPlaces = Object.fromEntries(labels.map(l => [l, 0]))
-const ballotRecords = proposing.map((seat, pos) => {
+const ballotRecords = voters.map((seat, pos) => {
   const own = labelOf[seat]
   const others = labels.filter(l => l !== own)
   const ranking = ballots[pos] && Array.isArray(ballots[pos].ranking) ? ballots[pos].ranking.map(String) : null
@@ -185,13 +194,15 @@ if (validCount >= MIN_BALLOTS) {
 
 // Synthesize from the winning proposal. Losing proposals reach the synthesizer only as dissent (title and
 // risks) with the voters' reasons; it never learns the mapping.
-const DECISION_CHARS = 1200
+// 1600 is set from measured lengths (Verma, arXiv 2610.33949): asked for about 900, five synthesizers in the
+// smoke test (2026-12-12) wrote 1041 to 1396; at 1200, three of five went over. Must match lib/council.py.
+const DECISION_CHARS = 1600
 const LIST_ITEMS = 5
 const ITEM_CHARS = 300
 function synthPrompt() {
   const dissent = labels.filter(l => l !== winner).map(l => `- ${l}: ${shown[l].title} (risks: ${shown[l].risks})`)
   const reasons = ballotRecords.filter(b => b.valid).map((b, k) =>
-    `- voter ${k + 1} ranked ${b.ranking.join(' > ')}: ${redact(clip(ballots[proposing.indexOf(b.voter)].reason, ITEM_CHARS))}`)
+    `- voter ${k + 1} ranked ${b.ranking.join(' > ')}: ${redact(clip(ballots[voters.indexOf(b.voter)].reason, ITEM_CHARS))}`)
   return context +
     `A blind vote picked proposal ${winner} (Borda points: ${labels.map(l => `${l} ${scores[l]}`).join(', ')}; ` +
     `tie-break: ${tieBreak}).\n\n${block(winner)}\n\nOther proposals:\n${dissent.join('\n')}\n\n` +
@@ -200,17 +211,23 @@ function synthPrompt() {
     'hard limit), concrete ' +
     'enough to hand to the people who implement it. Do not switch to another proposal. Put ideas from the other ' +
     'proposals and the voters\' objections in dissent, and anything only a human can settle in open_questions. ' +
+    'Write dissent and open_questions as plain text, one point per line (an empty string when there is none). ' +
     'Read the repository if you need to; change nothing.'
 }
+// dissent and open_questions are plain text, one point per line: as arrays, every first synthesizer call in the
+// smoke test (5 of 5) wrote invalid JSON at the first array (bare text or XML parameter tags), and only the
+// harness's re-prompt saved it. An array is still accepted.
 function clipList(items) {
-  return Array.isArray(items) ? items.slice(0, LIST_ITEMS).map(t => clip(t, ITEM_CHARS)) : []
+  const list = Array.isArray(items) ? items
+    : typeof items === 'string' ? items.split('\n').map(t => t.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()) : []
+  return list.filter(t => typeof t === 'string' && t.trim()).slice(0, LIST_ITEMS).map(t => clip(t, ITEM_CHARS))
 }
 const SYNTH_SCHEMA = {
   type: 'object',
   properties: {
     decision: { type: 'string' },
-    dissent: { type: 'array', items: { type: 'string' } },
-    open_questions: { type: 'array', items: { type: 'string' } },
+    dissent: { type: 'string' },
+    open_questions: { type: 'string' },
   },
   required: ['decision', 'dissent', 'open_questions'],
 }

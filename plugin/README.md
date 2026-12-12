@@ -50,7 +50,7 @@ Or from your shell: `claude plugin marketplace add f3r21/multi-agent-patterns`, 
   sandbox protects the run's state.
 - **Files it writes in your project:** `.team/` (run state, verdicts, history; it carries its own
   `.gitignore`), git worktrees under `.claude/worktrees/` while lanes or best of N run (removed afterwards),
-  and `COORDINATOR.md` at the end of a super-team run.
+  and nothing else: a super-team run's `COORDINATOR.md` report stays under `.team/runs/artifacts/<run_id>/`.
 - **Network:** the hooks make no network calls and send no telemetry. Pattern agents are ordinary Claude Code
   subagents and use your Claude Code session.
 

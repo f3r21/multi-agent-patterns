@@ -90,6 +90,38 @@ class SmokeTest(unittest.TestCase):
         absolute = dict(self.FINDING, file=os.path.join(clone, "count.go"))
         self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [absolute]})
         self.assertTrue(self.checks(clone)["seed found"])
+        self.assertFalse(self.checks(clone)["relative paths"])  # the plugin stores them relative since 0.3.0
+
+    def test_a_report_at_the_project_root_fails(self):
+        clone = smoke.prepare("t-review")
+        self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [self.FINDING]})
+        with open(os.path.join(clone, "COORDINATOR.md"), "w") as f:
+            f.write("# COORDINATOR: SHIP\n")
+        self.assertFalse(self.checks(clone)["no root report"])
+
+    def council_checks(self, **council):
+        smoke.CASES["t-review"].pop("seed", None)
+        smoke.CASES["t-review"]["patterns"] = ("council",)
+        clone = smoke.prepare("t-review")
+        self.record(clone, pattern="council", council=council)
+        return {name: (ok, detail) for name, ok, detail in smoke.check_case("t-review", clone)}["council decided"]
+
+    def test_council_with_three_proposals_and_a_real_winner_passes(self):
+        three = {"P1": {"seat": 0}, "P2": {"seat": 1}, "P3": {"seat": 2}}
+        self.assertEqual(self.council_checks(status="decided", mapping=three, tie_break="none"), (True, ""))
+
+    def test_council_problems_are_named(self):
+        two = {"P1": {"seat": 0}, "P2": {"seat": 2}}
+        three = dict(two, P3={"seat": 1})
+        for council, detail in ((dict(status="no_synthesis", mapping=three), "status no_synthesis"),
+                                (dict(status="decided", mapping=two, tie_break="none"), "only 2 proposals"),
+                                (dict(status="decided", mapping=three, tie_break="seed"), "winner chosen by seed")):
+            with self.subTest(detail=detail):
+                self.tearDown_clone()
+                self.assertEqual(self.council_checks(**council), (False, detail))
+
+    def tearDown_clone(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_review_that_misses_the_seed(self):
         clone = smoke.prepare("t-review")
