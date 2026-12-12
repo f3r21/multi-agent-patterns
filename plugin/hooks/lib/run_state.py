@@ -63,6 +63,32 @@ def main_checkout(path):
     return os.path.dirname(lines[1])
 
 
+def team_dir(root):
+    """<root>/.team, created on first use with a .gitignore that ignores everything in it, so run state never
+    shows in the user's git status and a `git add -A` never commits it (the user's own .gitignore is left alone)."""
+    d = os.path.join(root, ".team")
+    os.makedirs(d, exist_ok=True)
+    ignore = os.path.join(d, ".gitignore")
+    if not os.path.exists(ignore):
+        tmp = "{}.tmp.{}".format(ignore, os.getpid())
+        with open(tmp, "w") as f:
+            f.write("# Written by the multi-agent-patterns plugin: run state, never committed.\n*\n")
+        os.replace(tmp, ignore)
+    return d
+
+
+def git_problem(root):
+    """None if root is inside a git work tree; otherwise why a pattern cannot run there. Outside git the diff
+    hash has no diff to hash: it stays constant, so a verdict would survive any later edit (ADR-0001)."""
+    try:
+        res = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=root, capture_output=True)
+    except OSError:
+        return "git could not run in {} (is it installed and on PATH?)".format(root)
+    if res.returncode != 0 or res.stdout.decode().strip() != "true":
+        return "{} is not inside a git repository".format(root)
+    return None
+
+
 def runs_dir(root):
     return os.path.join(root, ".team", "runs")
 
@@ -178,6 +204,7 @@ def guarded_run(payload):
 
 @contextlib.contextmanager
 def locked(root):
+    team_dir(root)
     d = runs_dir(root)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, ".lock"), "w") as lock:
@@ -297,6 +324,7 @@ def escalate(root, sid, record):
     """ADR-0001: the verify loop of a pattern run reached max_rounds with a FAIL. Kept outside the run record,
     so ending the run or starting another one does not clear it; only the user's next prompt does."""
     path = escalation_path(root, sid)
+    team_dir(root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "{}.tmp.{}".format(path, os.getpid())
     with open(tmp, "w") as f:

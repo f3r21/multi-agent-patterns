@@ -17,6 +17,9 @@ open no run and are never gated.
 Escalation (ADR-0001): while the session has a max_rounds escalation (written by on_verdict.py), a verify
 launch or a build-verify run is refused, run or no run, until the user's next prompt clears it.
 
+Git (ADR-0008 amendment 2026-12-12): every pattern but council is refused outside a git work tree, where
+the diff hash would be constant.
+
 Events: UserPromptExpansion (typed plugin command) and PreToolUse on Skill|Workflow (model call).
 Only names with the multi-agent-patterns: prefix count; everything else exits 0 untouched."""
 import glob
@@ -49,6 +52,8 @@ def workflow_args(tool_input):
 
 # Blocked while the session has a max_rounds escalation (ADR-0001); only the user's next prompt clears it.
 ESCALATION_GATED = ("verify", "build-verify")
+# Patterns that work outside git: a council only decides, it hashes no diff and touches no worktree.
+NO_GIT = ("council",)
 
 META = re.compile(r"export const meta = \{.*?\bname:\s*'([^']*)'.*?\bdescription:\s*'([^']*)'", re.S)
 WORKFLOWS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workflows")
@@ -139,6 +144,11 @@ if short in rs.EPHEMERAL and event == "UserPromptExpansion":
     sys.exit(0)
 
 root, sid = rs.project_root(payload), payload.get("session_id")
+if short not in NO_GIT:
+    no_git = rs.git_problem(root)
+    if no_git:
+        rs.block("{} not launched: {}. Its guarantees are bound to the git diff (ADR-0001, ADR-0008): run "
+                 "`git init` and commit, or open Claude Code inside a git repository.".format(short, no_git))
 escalated = rs.escalation(root, sid) if sid and short in ESCALATION_GATED else None
 if escalated is not None:
     rs.block("{} not launched: the verify loop reached max_rounds (round {}) with FAIL, findings: {}. Stop and "

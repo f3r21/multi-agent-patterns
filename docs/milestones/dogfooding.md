@@ -84,6 +84,12 @@ the repository's origin, and he compares them with GitHub's compare view. Before
 >   (`--salvage`), and per-criterion marks for the task's numbered criteria, printed as a checklist by `blind`
 >   (`--criteria A=1101 B=1111`) (#13, #14, #15). `report` adds the median token ratio and the tag counts.
 
+> **Amendment (2026-12-12), plugin 0.1.1.** Approved by Fernando during the P1 freeze. Two plugin fixes from the
+> release audit change pattern entry, not any pattern's prompts or logic: a pattern other than council is refused
+> outside a git work tree (where the diff hash never changed, ADR-0008 amendment of the same date), and the hooks
+> write `.team/.gitignore`. Every pair runs in a git clone, so neither changes what a PATTERN arm sees or does;
+> P1 pairs before and after 0.1.1 count together.
+
 Then the pair is unblinded and the record closed. The winning branch becomes the real pull request; the other
 branch and both clones are deleted (on a tie, Fernando keeps one or neither). A pair whose PATTERN arm broke because of a plugin bug is logged
 as a bug (opened as an issue), fixed, and not counted; the task may be run again.
