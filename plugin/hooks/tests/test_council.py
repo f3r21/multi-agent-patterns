@@ -36,8 +36,11 @@ class MatchesWorkflowTest(unittest.TestCase):
         del dead_voter["vote:seat-1"]
         no_quorum = three_proposals()
         del no_quorum["vote:seat-0"], no_quorum["vote:seat-1"]
+        dead_proposer = three_proposals()
+        del dead_proposer["propose:seat-1"]
+        dead_proposer["vote:seat-1"] = {"rank_by_title": ["T2", "T0"]}
         out = [(council_args(), three_proposals()), (council_args(seats=seats_n(4)), four),
-               (council_args(), dead_voter), (council_args(), no_quorum)]
+               (council_args(), dead_voter), (council_args(), no_quorum), (council_args(), dead_proposer)]
         out += [(council_args(seed=seed), tie) for seed in range(1, 6)]
         return out
 
@@ -45,7 +48,8 @@ class MatchesWorkflowTest(unittest.TestCase):
         for args, results in self.scenarios():
             r = run_council(args, results)["result"]
             ballots = [{"voter": b["voter"], "ranking": b["ranking"]} for b in r["ballots"]]
-            mine = council.tally(args["seed"], r["proposing"], ballots)
+            seat_count = len(args.get("seats") or DEFAULT_SEATS)
+            mine = council.tally(args["seed"], r["proposing"], ballots, voters=list(range(seat_count)))
             for key in ("ballots", "invalid_ballots", "scores", "first_places", "winner", "tie_break"):
                 self.assertEqual(mine[key], r[key], (key, args["seed"]))
 
@@ -135,6 +139,19 @@ class NotificationTest(CouncilHookCase):
         run = self.run_state()
         self.assertEqual(run["status"], "ended")
         return run
+
+    def test_a_seat_without_a_proposal_votes_and_its_ballot_is_recounted(self):
+        results = dict(three_proposals(), synthesize=SYNTH)
+        del results["propose:seat-1"]
+        results["vote:seat-1"] = {"rank_by_title": ["T2", "T0"]}
+        result = self.council_result(results)
+        self.assertEqual(len(result["mapping"]), 2)
+        self.assertExit(self.launch(council_args()), 0)
+        r = self.notify(result)
+        rec = self.ended_run()["council"]
+        self.assertEqual((rec["status"], rec["tie_break"], rec["invalid_ballots"]), ("decided", "none", 0))
+        self.assertEqual(result["titles"][rec["winner"]], "T2")
+        self.assertIn('"T2"', self.context(r))
 
     def test_a_matching_result_is_recorded_as_the_decision(self):
         r, result = self.decide()

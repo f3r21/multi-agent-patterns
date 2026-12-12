@@ -87,7 +87,7 @@ def label_scheme(result):
 MIN_BALLOTS = 2
 
 
-def tally(seed, proposing, ballots, names=LABELS):
+def tally(seed, proposing, ballots, names=LABELS, voters=None):
     """The vote as council.js counts it, from the hook's own label mapping. ballots: [{voter, ranking}].
     A ballot is valid only if it ranks every other label exactly once and never the voter's own; a
     proposing seat with no ballot (or two) counts as one invalid ballot. Borda: with k labels on a
@@ -98,11 +98,11 @@ def tally(seed, proposing, ballots, names=LABELS):
     scores = {l: 0 for l in names}
     firsts = {l: 0 for l in names}
     records = []
-    for seat in proposing:
+    for seat in proposing if voters is None else voters:
         mine = [b for b in ballots if isinstance(b, dict) and b.get("voter") == seat]
         raw = mine[0].get("ranking") if len(mine) == 1 else None
         ranking = [str(l) for l in raw] if isinstance(raw, list) else None
-        others = [l for l in names if l != label_of[seat]]
+        others = [l for l in names if l != label_of.get(seat)]
         valid = (ranking is not None and len(ranking) == len(others) and len(set(ranking)) == len(ranking)
                  and all(l in others for l in ranking))
         if valid:
@@ -197,7 +197,10 @@ def process(pending, completed, result, status_text, truncated=False):
     if result["status"] == "too_few_proposals":
         return ({"status": "too_few_proposals", "proposing": result["proposing"]},
                 "Council: fewer than 2 seats proposed. " + RELAUNCH)
-    recount = tally(pending["seed"], result["proposing"], result["ballots"], label_scheme(result))
+    scheme = label_scheme(result)
+    # Since 0.3.0 every seat votes (a seat without a proposal on all of them); before, only proposing seats.
+    voters = list(range(len(seats))) if scheme is LABELS else None
+    recount = tally(pending["seed"], result["proposing"], result["ballots"], scheme, voters)
     wrong = [] if {l: e.get("seat") if isinstance(e, dict) else None for l, e in result["mapping"].items()} \
         == recount["mapping"] else ["mapping"]
     wrong += [k for k in RECOUNTED if result.get(k) != recount[k]]

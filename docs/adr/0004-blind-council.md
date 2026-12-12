@@ -30,6 +30,8 @@ A **dynamic workflow**, `multi-agent-patterns:council`, in three phases, with a 
    - Each returns one common schema: `{title, approach, tradeoffs, risks}`, with a character cap per field (120 / 1500 / 600 / 600). The workflow also clips each field in code.
    - A seat whose agent returns nothing has no proposal and casts no ballot.
    - Fewer than 2 proposals means no vote and no decision.
+
+     > **Amendment (2026-12-12).** A seat whose agent returns nothing now gets one fresh agent (`propose:seat-<i>:retry`, same seat index, same prompt) before it is dropped, and a seat without a proposal **still votes**, on every proposal (step 3). In the release smoke test (js-council) one seat failed its schema five times (`risks` missing), which left 2 proposals; with only proposing seats voting, each voter could rank only the other proposal, so 2 proposals always tied 1–1 and the seed picked the winner. The seed-tie open question (step 4) still covers a tie that remains. Tests: `test_council_workflow.py`, `VoteTest::test_a_failed_seat_gets_one_fresh_agent_under_the_same_seat`, `::test_a_dead_seat_still_votes_so_two_proposals_do_not_always_tie`; `test_council.py`, `::test_a_seat_without_a_proposal_votes_and_its_ballot_is_recounted` and the dead-proposer scenario of `test_tally_matches_the_workflow`. A result with the letter labels of earlier versions is re-counted with proposing voters only.
 2. **Anonymize (code).**
    - Proposals get the labels `A`, `B`, `C`… through a seeded shuffle of the proposing seats.
 

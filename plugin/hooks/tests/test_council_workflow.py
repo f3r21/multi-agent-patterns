@@ -62,7 +62,7 @@ def calls_by_prefix(out, prefix):
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class ProposeTest(unittest.TestCase):
     def test_default_seats_propose_with_their_model_effort_and_own_stance_only(self):
-        out = run_council(council_args(), {})
+        out = run_council(council_args(), three_proposals())
         proposers = calls_by_prefix(out, "propose:")
         self.assertEqual([c["label"] for c in proposers], ["propose:seat-0", "propose:seat-1", "propose:seat-2"])
         self.assertEqual([(c["model"], c["effort"]) for c in proposers],
@@ -92,7 +92,7 @@ class ProposeTest(unittest.TestCase):
     def test_custom_seats_may_seat_fable(self):
         seats = [{"model": "fable", "effort": "max", "stance": "bold"},
                  {"model": "haiku", "effort": "low", "stance": "cheap"}]
-        out = run_council(council_args(seats=seats), {})
+        out = run_council(council_args(seats=seats), {"propose:seat-0": proposal("T0"), "propose:seat-1": proposal("T1")})
         self.assertEqual([(c["model"], c["effort"]) for c in calls_by_prefix(out, "propose:")],
                          [("fable", "max"), ("haiku", "low")])
 
@@ -147,13 +147,30 @@ class VoteTest(unittest.TestCase):
         self.assertTrue(all("maxLength" not in p for p in call["schema"]["properties"].values()))
         self.assertIn("1500", call["prompt"])
 
-    def test_a_dead_proposer_casts_no_ballot(self):
+    def test_a_failed_seat_gets_one_fresh_agent_under_the_same_seat(self):
         results = three_proposals()
         del results["propose:seat-2"]
+        results["propose:seat-2:retry"] = proposal("T2")
         out = run_council(council_args(), results)
-        self.assertEqual([c["label"] for c in calls_by_prefix(out, "vote:")], ["vote:seat-0", "vote:seat-1"])
-        for call in calls_by_prefix(out, "vote:"):
-            self.assertEqual(call["prompt"].count("<proposal label="), 1)
+        self.assertEqual([c["label"] for c in calls_by_prefix(out, "propose:")],
+                         ["propose:seat-0", "propose:seat-1", "propose:seat-2", "propose:seat-2:retry"])
+        retry = calls_by_prefix(out, "propose:seat-2")
+        self.assertEqual(retry[0]["prompt"], retry[1]["prompt"])
+        self.assertEqual(out["result"]["proposing"], [0, 1, 2])
+
+    def test_a_dead_seat_still_votes_so_two_proposals_do_not_always_tie(self):
+        results = three_proposals()
+        del results["propose:seat-2"]
+        results["vote:seat-2"] = {"rank_by_title": ["T1", "T0"]}
+        out = run_council(council_args(), results)
+        self.assertEqual([c["label"] for c in calls_by_prefix(out, "propose:")],
+                         ["propose:seat-0", "propose:seat-1", "propose:seat-2", "propose:seat-2:retry"])
+        votes = calls_by_prefix(out, "vote:")
+        self.assertEqual([c["label"] for c in votes], ["vote:seat-0", "vote:seat-1", "vote:seat-2"])
+        self.assertEqual([c["prompt"].count("<proposal label=") for c in votes], [1, 1, 2])
+        res = out["result"]
+        self.assertEqual(res["tie_break"], "none")  # seat 2 breaks the 1-1 on merit, not the seed
+        self.assertEqual(res["titles"][res["winner"]], "T1")
 
     def test_fewer_than_two_proposals_means_no_vote(self):
         out = run_council(council_args(), {"propose:seat-0": proposal("T0")})

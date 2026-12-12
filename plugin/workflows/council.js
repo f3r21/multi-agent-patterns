@@ -84,11 +84,15 @@ function proposerPrompt(seat) {
 }
 
 phase('Propose')
-const proposals = await parallel(seats.map((seat, i) => () =>
-  agent(proposerPrompt(seat), {
+// A seat whose agent fails (the harness gives up after repeated schema errors) gets one fresh agent, under the
+// same seat index, before it is dropped: a lost seat leaves 2 proposals (smoke test 2026-12-12, js-council).
+const proposals = await parallel(seats.map((seat, i) => async () => {
+  const opts = {
     label: `propose:seat-${i}`, phase: 'Propose', agentType: 'multi-agent-patterns:council-seat',
     model: seat.model, effort: seat.effort, schema: PROPOSAL_SCHEMA,
-  })))
+  }
+  return (await agent(proposerPrompt(seat), opts)) || agent(proposerPrompt(seat), { ...opts, label: `${opts.label}:retry` })
+}))
 
 // Anonymize in code: no agent relays or paraphrases a proposal (teams-lab T4).
 const words = MODEL_WORDS.concat(seats.map(s => s.stance.trim()))
@@ -130,8 +134,11 @@ function rotate(items, n) {
   return items.slice(k).concat(items.slice(0, k))
 }
 
+// Every seat votes, a seat without a proposal on all of them. With only proposing seats voting, 2 proposals
+// always tie (each voter can rank only the other one) and the seed decides (smoke test 2026-12-12).
 phase('Vote')
-const ballots = await parallel(proposing.map((seat, pos) => () => {
+const voters = seats.map((_, i) => i)
+const ballots = await parallel(voters.map((seat, pos) => () => {
   const others = rotate(labels.filter(l => l !== labelOf[seat]), pos)
   return agent(voterPrompt(others), {
     label: `vote:seat-${seat}`, phase: 'Vote', agentType: 'multi-agent-patterns:council-seat',
@@ -152,7 +159,7 @@ const ballots = await parallel(proposing.map((seat, pos) => () => {
 const MIN_BALLOTS = 2
 const scores = Object.fromEntries(labels.map(l => [l, 0]))
 const firstPlaces = Object.fromEntries(labels.map(l => [l, 0]))
-const ballotRecords = proposing.map((seat, pos) => {
+const ballotRecords = voters.map((seat, pos) => {
   const own = labelOf[seat]
   const others = labels.filter(l => l !== own)
   const ranking = ballots[pos] && Array.isArray(ballots[pos].ranking) ? ballots[pos].ranking.map(String) : null
@@ -193,7 +200,7 @@ const ITEM_CHARS = 300
 function synthPrompt() {
   const dissent = labels.filter(l => l !== winner).map(l => `- ${l}: ${shown[l].title} (risks: ${shown[l].risks})`)
   const reasons = ballotRecords.filter(b => b.valid).map((b, k) =>
-    `- voter ${k + 1} ranked ${b.ranking.join(' > ')}: ${redact(clip(ballots[proposing.indexOf(b.voter)].reason, ITEM_CHARS))}`)
+    `- voter ${k + 1} ranked ${b.ranking.join(' > ')}: ${redact(clip(ballots[voters.indexOf(b.voter)].reason, ITEM_CHARS))}`)
   return context +
     `A blind vote picked proposal ${winner} (Borda points: ${labels.map(l => `${l} ${scores[l]}`).join(', ')}; ` +
     `tie-break: ${tieBreak}).\n\n${block(winner)}\n\nOther proposals:\n${dissent.join('\n')}\n\n` +
