@@ -139,6 +139,7 @@ class NotificationTest(CouncilHookCase):
     def test_a_matching_result_is_recorded_as_the_decision(self):
         r, result = self.decide()
         run = self.ended_run()
+        self.assertIn("has ended on its own", self.context(r))
         rec = run["council"]
         self.assertEqual(rec["status"], "decided")
         self.assertEqual((rec["winner"], rec["tie_break"], rec["scores"]),

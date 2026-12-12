@@ -6,7 +6,6 @@ section, a table or a tag. The status is computed, first match wins: NEEDS HUMAN
 or a cap reached), SHIP (every gate passed on the current diff), IN PROGRESS."""
 import os
 import re
-import shutil
 import time
 
 from lib import council
@@ -202,10 +201,13 @@ def render(run, current, max_rounds):
 
 
 def write(root, run, current, max_rounds):
-    """Write COORDINATOR.md under .team/runs/artifacts/<run_id>/ and copy it to the root. Returns the copy."""
+    """Write COORDINATOR.md under .team/runs/artifacts/<run_id>/. Returns (path, text).
+
+    Nothing is copied to the project root (ADR-0007 amendment, 2026-12-12): a root copy shows up in the
+    user's `git status` and their linters (xo lints Markdown) fail on it."""
     artifact = os.path.join(root, ".team", "runs", "artifacts", run["run_id"], FILE)
     os.makedirs(os.path.dirname(artifact), exist_ok=True)
+    text = render(run, current, max_rounds)
     with open(artifact, "w") as f:
-        f.write(render(run, current, max_rounds))
-    shutil.copyfile(artifact, os.path.join(root, FILE))
-    return os.path.join(root, FILE)
+        f.write(text)
+    return artifact, text

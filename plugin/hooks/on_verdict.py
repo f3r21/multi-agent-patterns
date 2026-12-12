@@ -208,6 +208,18 @@ def emit(message):
     rs.emit_context("UserPromptSubmit", message, system_message=reminder)
 
 
+# The smoke test (2026-12-12) found leads hunting for a way to end a review or council run that had already
+# ended, and getting blocked on .team/. Say so when the last pending workflow of an ephemeral run reports.
+ENDED = (" This pattern run has ended on its own, because every workflow it was opened for has reported: "
+         "there is nothing to end and no run_ctl command to run.")
+
+
+def with_ended(message, updated):
+    if message and updated.get("pattern") in rs.EPHEMERAL and updated.get("status") == "ended":
+        return message + ENDED
+    return message
+
+
 def done():
     emit(None)
     sys.exit(0)
@@ -267,10 +279,10 @@ if kind == council.NAME:
         json.dump(record, f, indent=2, sort_keys=True)
     record["artifact"] = artifact
     try:
-        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(council=record)))
+        updated = rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(council=record)))
     except rs.StateError as e:
         rs.block(str(e))
-    emit(message)
+    emit(with_ended(message, updated))
     sys.exit(0)
 
 if kind in rs.WORKTREE_WORKFLOWS:
@@ -288,10 +300,10 @@ if kind in rs.WORKTREE_WORKFLOWS:
         if not completed:
             message = "Lanes did not complete (status: {}). Nothing applied; worktrees removed.".format(status)
     try:
-        rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(updates)))
+        updated = rs.update(root, sid, lambda r: finish(r, lambda r2: r2.update(updates)))
     except rs.StateError as e:
         rs.block(str(e))
-    emit(message)
+    emit(with_ended(message, updated))
     sys.exit(0)
 
 current = diff_hash(root, super_team.diff_base(run))
@@ -364,4 +376,4 @@ elif record is not None:
         message += " Findings: " + "; ".join(finding_line(f) for f in record["findings"])
     if super_team.active(updated) and record["verdict"] == "CHANGES_REQUESTED":
         message += " " + super_team.loop_message(updated["loop_iterations"], max_rounds)
-emit(message)
+emit(with_ended(message, updated))

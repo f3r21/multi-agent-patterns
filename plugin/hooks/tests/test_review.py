@@ -59,6 +59,7 @@ class ReviewFlowTest(HookTestCase):
         self.assertEqual(run["review"]["wf_run_id"], "wf_fixture-0002")
         self.assertIsNone(run["pending_review"])
         self.assertIn("Review APPROVE recorded", self.context(r))
+        self.assertNotIn("has ended on its own", self.context(r))  # a pattern run is ended by its lead
 
     def test_review_does_not_touch_pattern_1_state(self):
         self.start_run()
@@ -170,17 +171,20 @@ class ReviewFlowTest(HookTestCase):
     def test_review_outside_run_opens_and_closes_ephemeral_run(self):
         self.launch()
         self.assertEqual(self.run_state()["pattern"], "review")
-        self.notify()
+        r = self.notify()
         run = self.run_state()
         self.assertEqual((run["status"], run["review"]["verdict"]), ("ended", "APPROVE"))
+        # The lead is told the run ended on its own, so it does not look for a way to end it.
+        self.assertIn("has ended on its own", self.context(r))
 
     def test_ephemeral_run_ends_only_after_verify_and_review_report(self):
         self.launch()
         self.assertExit(self.run_hook("on_run_entry.py", self.payload("pretooluse_workflow_verify")), 0)
         self.assertExit(self.run_hook("on_workflow_launched.py", self.payload("posttooluse_workflow_launched")), 0)
-        self.notify()
+        self.assertNotIn("has ended on its own", self.context(self.notify()))
         self.assertEqual(self.run_state()["status"], "active")
-        self.run_hook("on_verdict.py", self.payload("userpromptsubmit_task_notification"))
+        r = self.run_hook("on_verdict.py", self.payload("userpromptsubmit_task_notification"))
+        self.assertIn("has ended on its own", self.context(r))
         run = self.run_state()
         self.assertEqual((run["status"], run["review"]["verdict"], run["verdict"]["verdict"]), ("ended", "APPROVE", "PASS"))
 

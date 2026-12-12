@@ -378,7 +378,8 @@ class DiffBaseTest(SuperTeamCase):
         r = subprocess.run([sys.executable, rs.RUN_CTL, "--root", self.root, "end", "--session", S1],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        with open(os.path.join(self.root, "COORDINATOR.md")) as f:
+        path = r.stdout.split("Wrote ", 1)[1].split(". ", 1)[0]  # run_ctl end names the artifact (ADR-0007)
+        with open(path) as f:
             return f.readline().strip()
 
     def test_verify_and_review_must_name_the_runs_base(self):
