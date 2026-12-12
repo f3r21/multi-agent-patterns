@@ -38,8 +38,10 @@ PLUGIN_ID = "multi-agent-patterns@f3r21-agents"
 _NO_ISOLATION = {"worktree": {"bgIsolation": "none"}}
 PATTERN_SETTINGS = json.dumps(_NO_ISOLATION, separators=(",", ":"))
 SOLO_SETTINGS = json.dumps(dict(_NO_ISOLATION, enabledPlugins={PLUGIN_ID: False}), separators=(",", ":"))
-# Never part of an arm's result: the plugin's run state would unblind the pair.
+# Never part of an arm's result: the plugin's run state would unblind the pair (as in plugin/hooks/lib/diff_hash.py).
 EXCLUDED = (".team", ".claude/worktrees")
+# A super-team run copies its COORDINATOR.md to the root; left out unless the base already tracks one.
+ROOT_FILES = ("COORDINATOR.md",)
 # Pattern -> the typed command that starts it. P6 has no entry point: it is assessed inside P1, P2 and P7 pairs.
 COMMANDS = {
     "P1": "/multi-agent-patterns:build-verify",
@@ -108,8 +110,11 @@ def order(pair_id):
     return ["PATTERN", "SOLO"] if random.Random(pair_id).random() < 0.5 else ["SOLO", "PATTERN"]
 
 
-def pathspec():
-    return ["--", "."] + [":(exclude){}".format(p) for p in EXCLUDED]
+def pathspec(tree, base):
+    skip = list(EXCLUDED) + [f for f in ROOT_FILES
+                             if subprocess.run(["git", "-C", tree, "cat-file", "-e", "{}:{}".format(base, f)],
+                                               capture_output=True).returncode != 0]
+    return ["--", "."] + [":(top,exclude){}".format(p) for p in skip]
 
 
 def tree_diff(tree, base):
@@ -117,7 +122,7 @@ def tree_diff(tree, base):
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
         git(tree, "read-tree", base, env=env)
-        git(tree, "add", "-A", *pathspec(), env=env)
+        git(tree, "add", "-A", *pathspec(tree, base), env=env)
         return git(tree, "diff", "--cached", base, env=env)
 
 
@@ -133,7 +138,7 @@ def arms(pair):
 def squash(pair, label, clone):
     """One commit with a neutral message holds the arm's whole result, so the branch history cannot unblind it."""
     git(clone, "reset", "-q", "--soft", pair["base"])
-    git(clone, "add", "-A", *pathspec())
+    git(clone, "add", "-A", *pathspec(clone, pair["base"]))
     if git(clone, "diff", "--cached", "--name-only").strip():
         git(clone, "-c", "user.name=dogfood", "-c", "user.email=dogfood@localhost", "-c", "commit.gpgsign=false",
             "commit", "-q", "-m", pair["task"].splitlines()[0][:72])
@@ -192,20 +197,21 @@ def commands(pair):
     for label, arm, clone in arms(pair):
         if arm == "PATTERN":
             settings = PATTERN_SETTINGS
-            prompt = COMMANDS[pair["pattern"]] + ("" if pair["pattern"] == "P5" else " " + task)
+            prompt = COMMANDS[pair["pattern"]] + " " + task
         else:
             settings = SOLO_SETTINGS
-            prompt = "/code-review" if pair["pattern"] == "P5" else task
+            prompt = ("/code-review " + task) if pair["pattern"] == "P5" else task
         name = "dogfood-{}-{}".format(pair["id"], label.lower())
         out.append((label, clone, ["claude", "--bg", "--name", name, "--settings", settings, prompt]))
     return out
 
 
 def launch(pair):
+    """Each clone is a new folder: `claude --bg` shows the workspace trust dialog first, so the terminal is passed
+    through (captured output would make it fail with "Workspace not trusted")."""
     for label, clone, argv in commands(pair):
-        res = subprocess.run(argv, cwd=clone, capture_output=True, text=True)
-        if res.returncode != 0:
-            raise Error("could not launch arm {}: {}".format(label, (res.stdout + res.stderr).strip()[-500:]))
+        if subprocess.run(argv, cwd=clone).returncode != 0:
+            raise Error("could not launch arm {} (dogfood.py start --no-launch prints the commands)".format(label))
 
 
 def holdout_tests(pair, tree):

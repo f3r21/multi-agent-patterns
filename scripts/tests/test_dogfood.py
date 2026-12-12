@@ -76,6 +76,7 @@ class LifecycleTest(Repo):
 
         self.write(clones["PATTERN"], "app.py", "x = 2\n")
         self.write(clones["PATTERN"], ".team/runs/s.json", "{}")  # plugin run state never reaches the result
+        self.write(clones["PATTERN"], "COORDINATOR.md", "# run\n")  # nor super-team's root copy
         self.write(clones["SOLO"], "new.py", "y = 3\n")
         pair, folder = df.blind(pair["id"])
         texts = {}
@@ -85,6 +86,7 @@ class LifecycleTest(Repo):
         by_arm = dict(zip(pair["order"], (texts["A"], texts["B"])))
         self.assertIn("+x = 2", by_arm["PATTERN"])
         self.assertNotIn(".team", by_arm["PATTERN"])
+        self.assertNotIn("COORDINATOR.md", by_arm["PATTERN"])
         self.assertIn("+y = 3", by_arm["SOLO"])
         self.assertEqual(pair["tests"]["PATTERN"]["exit"], 0)
         a, b = df.branch(pair["id"], "A"), df.branch(pair["id"], "B")
@@ -129,6 +131,16 @@ class LifecycleTest(Repo):
         for (_, _, clone), line in zip(df.arms(pair), lines):
             self.assertTrue(line.startswith(clone + " --bg --name dogfood-"))
 
+    def test_a_tracked_coordinator_file_stays_in_the_result(self):
+        self.write(self.repo, "COORDINATOR.md", "v1\n")
+        self.commit("tracked")
+        pair = df.start(self.repo, "P7", "t")
+        self.write(self.clones(pair)["SOLO"], "COORDINATOR.md", "v2\n")
+        pair, folder = df.blind(pair["id"], push=False)
+        label = "A" if pair["order"][0] == "SOLO" else "B"
+        with open(os.path.join(folder, label + ".txt")) as f:
+            self.assertIn("+v2", f.read())
+
     def test_dirty_repo_refused(self):
         self.write(self.repo, "app.py", "dirty\n")
         with self.assertRaises(df.Error):
@@ -150,7 +162,7 @@ class LifecycleTest(Repo):
         pair = df.start(self.repo, "P5", "review")
         cmds = {label: argv for label, _, argv in df.commands(pair)}
         prompts = {arm: cmds[label][-1] for label, arm in zip("AB", pair["order"])}
-        self.assertEqual(prompts, {"PATTERN": "/multi-agent-patterns:review", "SOLO": "/code-review"})
+        self.assertEqual(prompts, {"PATTERN": "/multi-agent-patterns:review review", "SOLO": "/code-review review"})
         with self.assertRaises(df.Error):
             df.blind(pair["id"])
         a, b = os.path.join(self.tmp, "a.txt"), os.path.join(self.tmp, "b.txt")
