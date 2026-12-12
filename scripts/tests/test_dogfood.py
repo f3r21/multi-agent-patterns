@@ -317,7 +317,7 @@ class LifecycleTest(Repo):
                           pat["session"]["subagents"]), (4, 1, 2))
         self.assertEqual(pat["session"]["wall_seconds"], 24 * 60)
         self.assertEqual(pat["runs"], [{"pattern": "build-verify", "status": "done", "rounds": 2,
-                                        "verdict": "PASS"}])
+                                        "verdict": "PASS", "findings": []}])
         self.assertEqual(solo["session"]["tokens"]["input_tokens"], 40)
         self.assertEqual(solo["runs"], [])
 
@@ -408,6 +408,59 @@ class LifecycleTest(Repo):
         with self.assertRaises(df.Error):
             df.judge(pair["id"], "y", "y", "A", "w", criteria=["A=1"])
 
+    # Amendment of 2026-12-12 (after pair d7469e6): verifier findings, the sandbox flag, the blinding notice.
+    def test_verifier_findings_are_marked_only_after_judge(self):
+        pair = df.start(self.repo, "P1", "fix x", checkable_here="n")
+        self.assertIs(pair["checkable_here"], False)
+        clone = self.clones(pair)["PATTERN"]
+        self.write(clone, ".team/runs/history/r1.json", json.dumps({
+            "run_id": "r1", "pattern": "build-verify", "status": "ended", "iterations": 1,
+            "verdict": {"verdict": "PASS", "findings": [
+                {"file": "a.rs", "line": 3, "severity": "nit", "issue": "AppKit path not run"},
+                {"file": "b.rs", "line": 9, "severity": "nit", "issue": "no Save test"}]}}))
+        pair, _ = df.blind(pair["id"], push=False)
+        self.assertEqual(len(df.verifier_findings(pair)), 2)
+        with self.assertRaises(df.Error):
+            df.mark_findings(pair["id"], real=[1, 2])  # before judge it would unblind the pair
+        df.judge(pair["id"], "y", "y", "tie", "same")
+        _, items = df.mark_findings(pair["id"])
+        self.assertEqual([i["issue"] for i in items], ["AppKit path not run", "no Save test"])
+        for kw in (dict(real=[1]), dict(real=[1], false=[1]), dict(real=[3], false=[1]),
+                   dict(real_count=1, false_count=0)):
+            with self.assertRaises(df.Error, msg=kw):
+                df.mark_findings(pair["id"], **kw)
+        pair, _ = df.mark_findings(pair["id"], real=[1, 2])
+        self.assertEqual((pair["verifier_findings"]["real"], pair["verifier_findings"]["false"]), (2, 0))
+        self.assertTrue(all(i["real"] and i["verdict"] == "PASS" for i in pair["verifier_findings"]["items"]))
+
+    def test_findings_counts_for_a_pair_without_recorded_findings(self):
+        pair = df.start(self.repo, "P1", "fix x")
+        self.assertIsNone(pair["checkable_here"])
+        pair, _ = df.blind(pair["id"], push=False)
+        df.judge(pair["id"], "y", "y", "A", "w")
+        with self.assertRaises(df.Error):
+            df.mark_findings(pair["id"], real=[1])
+        pair, _ = df.mark_findings(pair["id"], real_count=2, false_count=0)
+        self.assertEqual(pair["verifier_findings"], {"real": 2, "false": 0, "items": None})
+
+    def test_bad_checkable_here_refused(self):
+        with self.assertRaises(df.Error):
+            df.start(self.repo, "P1", "t", checkable_here="maybe")
+        self.assertEqual(df.all_pairs(), [])
+
+    def test_start_and_blind_print_the_blinding_notice(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(df.main(["start", "--repo", self.repo, "--pattern", "P1", "--task", "t",
+                                      "--no-launch"]), 0)
+        self.assertIn(df.BLINDING, out.getvalue())
+        self.assertIn("--checkable-here", out.getvalue())
+        pair_id = df.all_pairs()[0]["id"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(df.main(["blind", pair_id, "--no-push"]), 0)
+        self.assertIn(df.BLINDING, out.getvalue())
+
     def test_github_slug(self):
         self.assertEqual(df.github_slug("git@github.com:f3r21/x.git"), "f3r21/x")
         self.assertEqual(df.github_slug("https://github.com/f3r21/x"), "f3r21/x")
@@ -461,6 +514,17 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(row["tokens"], 4.0)
         self.assertEqual(row["reasons"], {"robustness": {"PATTERN": 0, "SOLO": 2}, "ux": {"PATTERN": 1, "SOLO": 0}})
         self.assertIsNone(df.decide("P2", pairs)["tokens"])
+
+    def test_report_counts_findings_and_uncheckable_pairs(self):
+        pairs = [dict(closed("P1", True, True, "SOLO"), checkable_here=False,
+                      verifier_findings={"real": 2, "false": 0, "items": [
+                          {"real": True, "verdict": "PASS"}, {"real": True, "verdict": "PASS"}]}),
+                 dict(closed("P1", True, True, "tie"), checkable_here=True,
+                      verifier_findings={"real": 1, "false": 1, "items": None}),
+                 dict(closed("P1", True, True, "PATTERN"))]
+        self.assertEqual(df.findings_lines(pairs)[2], "- P1: 3 real, 1 false over 2 pair(s); 2 real in a PASS verdict")
+        self.assertEqual(df.checkable_lines(pairs)[2], "- P1: 1 pair(s), 0 wins, 1 losses, 0 ties")
+        self.assertEqual(df.findings_lines([closed("P1", True, True, "tie")]), [])
 
     def test_report_refused_while_the_window_is_open(self):
         today = datetime.date(2026, 12, 20)
