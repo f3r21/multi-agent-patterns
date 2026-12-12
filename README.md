@@ -6,7 +6,7 @@
 A [Claude Code](https://code.claude.com) plugin with seven research-backed multi-agent patterns, where
 each pattern's rules are **enforced by hooks and code, not just written in prompts**.
 
-> **Status: pre-alpha (v0.2.1), v1 paused.** All seven patterns are implemented and their mechanics
+> **Status: pre-alpha (v0.3.0), v1 paused.** All seven patterns are implemented and their mechanics
 > pass end-to-end evals, but **no pattern has shown a measured quality gain over a single agent yet**.
 > See [Status and results](#status-and-results) for the numbers.
 
