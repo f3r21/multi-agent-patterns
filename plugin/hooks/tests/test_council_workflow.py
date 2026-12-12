@@ -28,7 +28,7 @@ const agent = async (prompt, opts) => {
   const r = stub.results[rest.label]
   if (r && r.rank_by_title) {
     const shown = {}
-    for (const m of prompt.matchAll(/<proposal label="([A-Z])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
+    for (const m of prompt.matchAll(/<proposal label="(P[1-5])">\\ntitle: (.*)/g)) shown[m[2]] = m[1]
     return { ranking: r.rank_by_title.filter(t => t in shown).map(t => shown[t]), reason: 'stub' }
   }
   return r === undefined ? null : harnessResult(rest.schema, r)
@@ -163,7 +163,7 @@ class VoteTest(unittest.TestCase):
 
 def shown_order(call):
     import re
-    return re.findall(r'<proposal label="([A-Z])">', call["prompt"])
+    return re.findall(r'<proposal label="(P[1-5])">', call["prompt"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -172,7 +172,7 @@ class LabelTest(unittest.TestCase):
         a = run_council(council_args(seed=3), three_proposals())["result"]["mapping"]
         b = run_council(council_args(seed=3), three_proposals())["result"]["mapping"]
         self.assertEqual(a, b)
-        self.assertEqual(sorted(a), ["A", "B", "C"])
+        self.assertEqual(sorted(a), ["P1", "P2", "P3"])
         self.assertEqual(sorted(e["seat"] for e in a.values()), [0, 1, 2])
 
     def test_other_seeds_give_other_labels(self):

@@ -161,17 +161,20 @@ class NotificationTest(CouncilHookCase):
 
     def test_the_exact_decisions_block_is_handed_back(self):
         r, result = self.decide()
-        block = ("<decisions>\n- stdlib only\nCouncil decision (proposal {}):\nKeep the cache in textkit/cache.py.\n"
-                 "</decisions>".format(result["winner"]))
+        # The winner is named by title too, so its label is never read as one of the question's options.
+        block = ("<decisions>\n- stdlib only\nCouncil decision (proposal {}, \"{}\"):\nKeep the cache in textkit/cache.py.\n"
+                 "</decisions>".format(result["winner"], result["titles"][result["winner"]]))
         self.assertEqual(self.run_state()["council"]["decisions_block"], block)
         self.assertIn(block, self.context(r))
         self.assertIn("verbatim", self.context(r))
+        self.assertIn("not the question's options", self.context(r))
+        self.assertTrue(result["winner"].startswith("P"))
 
     def test_without_earlier_decisions_the_block_holds_only_the_council_decision(self):
         r, result = self.decide(decisions=None)
         self.assertEqual(self.run_state()["council"]["decisions_block"],
-                         "<decisions>\nCouncil decision (proposal {}):\nKeep the cache in textkit/cache.py.\n"
-                         "</decisions>".format(result["winner"]))
+                         "<decisions>\nCouncil decision (proposal {}, \"{}\"):\nKeep the cache in textkit/cache.py.\n"
+                         "</decisions>".format(result["winner"], result["titles"][result["winner"]]))
 
     def forged(self, change):
         result = self.council_result()
@@ -219,7 +222,7 @@ class NotificationTest(CouncilHookCase):
         self.assertRejected(self.forged(change), "decision")
 
     def test_an_off_schema_result_is_rejected(self):
-        self.assertRejected({"winner": "A"}, "schema")
+        self.assertRejected({"winner": "P1"}, "schema")
 
     def test_a_notification_for_another_launch_is_ignored(self):
         self.assertExit(self.launch(council_args()), 0)
@@ -327,7 +330,8 @@ RUN3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "cou
 
 
 class Run3RegressionTest(CouncilHookCase):
-    """council-mechanics run 3 (2026-12-02): the workflow decided with a 1200-character decision, but the
+    """council-mechanics run 3 (2026-12-02), recorded with the letter labels of versions before 0.3.0 (so it also
+    covers label_scheme()): the workflow decided with a 1200-character decision, but the
     task-notification escapes < and > inside <result> (`<root>` arrived as `&lt;root&gt;`), so the hook
     read 1206 characters and rejected the council. Fixtures: the real workflow record and notification."""
     LAUNCH = "toolu_01PGXZqeYS131DgRMwraJ8Hu"

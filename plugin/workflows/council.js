@@ -101,9 +101,11 @@ const proposing = seats.map((_, i) => i).filter(i => proposals[i])
 if (proposing.length < 2) {
   return { status: 'too_few_proposals', seed: args.seed, proposing, redactions, winner: null, decision: null }
 }
-const LETTERS = 'ABCDE'
+// Not letters: questions often list their options as A), B), C) (smoke test 2026-12-12). Must match LABELS in
+// plugin/hooks/lib/council.py.
+const LABELS = ['P1', 'P2', 'P3', 'P4', 'P5']
 const labelOf = {}
-shuffle(proposing, args.seed).forEach((seat, k) => { labelOf[seat] = LETTERS[k] })
+shuffle(proposing, args.seed).forEach((seat, k) => { labelOf[seat] = LABELS[k] })
 const labels = proposing.map(i => labelOf[i]).sort()
 const shown = {}
 for (const i of proposing) {

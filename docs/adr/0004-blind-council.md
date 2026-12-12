@@ -32,6 +32,8 @@ A **dynamic workflow**, `multi-agent-patterns:council`, in three phases, with a 
    - Fewer than 2 proposals means no vote and no decision.
 2. **Anonymize (code).**
    - Proposals get the labels `A`, `B`, `C`… through a seeded shuffle of the proposing seats.
+
+     > **Amendment (2026-12-12).** The labels are now `P1`, `P2`, `P3`… (`LABELS` in `council.js` and `lib/council.py`). The release smoke test (`scripts/smoke.py`, js-council and go-council) asked questions whose options were `A)`, `B)`, `C)`, and "proposal A" was then read as option A when it was option B (in go-council, "proposal C" was option B). A result whose mapping uses only the old letters is still re-counted with them (`label_scheme()`), so a council launched before an update is not rejected. The `<decisions>` line also names the winner's title: `Council decision (proposal P2, "<title>"):`, and the hook message says the labels are the council's own. Tests: `test_council_workflow.py` (labels `P1`–`P3`), `test_council.py` (the titled block; `Run3RegressionTest` re-counts a recorded run with the old letters).
    - Model names (`opus`, `sonnet`, `haiku`, `fable`, `claude`) and the seats' stance words are replaced by `[redacted]` in every field, case-insensitively. The count of redactions is part of the result.
    - The stance travels only in the proposer's own prompt.
 3. **Vote blind.** One **fresh** agent per proposing seat, with the same model and effort as the seat.
@@ -79,7 +81,7 @@ Full proposals stay in the workflow record.
   If they match the reported ones, it records `run.council = {status: decided, winner, mapping, scores, first_places, tie_break, invalid_ballots, decision, dissent, open_questions, original_task, question, decisions_block}`.
   - When `tie_break` is `seed`, the hook appends an open question: "Council tied on Borda and first places; winner chosen by seed. Confirm or pick another proposal."
   - It writes the artifact `.team/runs/artifacts/<run_id>/council.decided.tie-<none|first_places|seed>.json`. The name says the outcome, so a `files` grader can read it (as in ADR-0003).
-  - It also builds the exact `<decisions>…</decisions>` block: the previous `decisions` (if any), then a line `Council decision (proposal <label>):` and the decision text. It stores the block as `run.council.decisions_block` and returns it in `additionalContext`, so the lead copies it instead of retyping it. Pattern 7 then requires that block verbatim in every later handoff (ADR-0007).
+  - It also builds the exact `<decisions>…</decisions>` block: the previous `decisions` (if any), then a line `Council decision (proposal <label>):` and the decision text (with the winner's title since the 2026-12-12 amendment above). It stores the block as `run.council.decisions_block` and returns it in `additionalContext`, so the lead copies it instead of retyping it. Pattern 7 then requires that block verbatim in every later handoff (ADR-0007).
 - **A truncated `<result>`** is read in full from the workflow record, `<session>/workflows/<wf_run_id>.json`, as for verify and review (ADR-0009). If that record is also missing, the council is `rejected` with the reason "result truncated and workflow record unavailable". Tests: `test_council.py`, `TruncatedResultTest`.
 - **On any mismatch**, a ballot that names the voter's own label, or an off-schema result: `status: rejected` with the reason, and **no decision is recorded**.
 
