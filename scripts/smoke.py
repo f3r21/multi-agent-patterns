@@ -17,8 +17,10 @@ The plugin is whatever version you have installed: update it first (`claude plug
 multi-agent-patterns@f3r21-agents`). Each session calls the API and costs money.
 
 `check` runs when the sessions are done. For each clone it records the plugin's runs (pattern, status, verdict),
-whether the run ended, whether .team/ stays out of `git status`, whether worktrees were cleaned up, and the
-session's tokens and wall time. A review case passes when the review reports the seeded file and the code is left
+whether the run ended, whether .team/ stays out of `git status`, whether worktrees were cleaned up, that no
+COORDINATOR.md was left at the project root, that review findings use repo-relative paths, for council and
+super-team cases that the council decided with 3 proposals and no seeded tie, and the session's tokens and wall
+time. A review case passes when the review reports the seeded file and the code is left
 as seeded; every other case runs its test command. `start` refuses cases whose toolchain (node and npm, go) is not
 on PATH. It writes $SMOKE_DIR/report.md and exits 1 if any check
 failed. Nothing is pushed anywhere; delete $SMOKE_DIR when done."""
@@ -225,6 +227,13 @@ def check_case(case_id, clone, run_tests=True):
     leaked = [line for line in status.splitlines() if ".team/" in line or line.endswith(".team")]
     checks.append((".team/ ignored", os.path.isfile(ignore) and not leaked,
                    "missing .team/.gitignore" if not os.path.isfile(ignore) else "; ".join(leaked[:3])))
+    checks.append(("no root report", not os.path.exists(os.path.join(clone, "COORDINATOR.md")),
+                   "COORDINATOR.md at the project root" if os.path.exists(os.path.join(clone, "COORDINATOR.md")) else ""))
+    absolute = [f["file"] for f in review_findings(clone) if isinstance(f.get("file"), str) and os.path.isabs(f["file"])]
+    checks.append(("relative paths", not absolute, "absolute: " + ", ".join(absolute[:2]) if absolute else ""))
+    if "council" in case["patterns"] or "super-team" in case["patterns"]:
+        problem = council_problem(clone)
+        checks.append(("council decided", not problem, problem))
     trees = worktrees(clone)
     leftover = os.path.join(clone, ".claude", "worktrees")
     stale = os.path.isdir(leftover) and os.listdir(leftover)
@@ -267,9 +276,9 @@ def failure_line(output):
     return lines[-1][:160] if lines else ""
 
 
-def review_findings(clone):
-    """Non-refuted findings of every review the plugin recorded in the clone (run["review"]["findings"])."""
-    findings = []
+def run_records(clone, key):
+    """run[key] of every run the plugin recorded in the clone, live or in history, when it is a dict."""
+    records = []
     folder = os.path.join(clone, ".team", "runs")
     for sub in (folder, os.path.join(folder, "history")):
         if not os.path.isdir(sub):
@@ -277,12 +286,34 @@ def review_findings(clone):
         for name in sorted(n for n in os.listdir(sub) if n.endswith(".json")):
             try:
                 with open(os.path.join(sub, name)) as f:
-                    review = (json.load(f) or {}).get("review")
+                    record = (json.load(f) or {}).get(key)
             except (OSError, ValueError, AttributeError):
                 continue
-            if isinstance(review, dict) and isinstance(review.get("findings"), list):
-                findings += [f for f in review["findings"] if isinstance(f, dict)]
-    return findings
+            if isinstance(record, dict):
+                records.append(record)
+    return records
+
+
+def review_findings(clone):
+    """Non-refuted findings of every review the plugin recorded in the clone (run["review"]["findings"])."""
+    return [f for review in run_records(clone, "review") if isinstance(review.get("findings"), list)
+            for f in review["findings"] if isinstance(f, dict)]
+
+
+def council_problem(clone):
+    """Why the council of this clone is not a clean decision, or "" (smoke test 2026-12-12: a seat lost to its
+    schema left 2 proposals and a seeded tie)."""
+    councils = run_records(clone, "council")
+    if not councils:
+        return "no council recorded"
+    last = councils[-1]
+    if last.get("status") != "decided":
+        return "status " + str(last.get("status"))
+    if len(last.get("mapping") or {}) < 3:
+        return "only {} proposals".format(len(last.get("mapping") or {}))
+    if last.get("tie_break") == "seed":
+        return "winner chosen by seed"
+    return ""
 
 
 def describe_session(cost):
