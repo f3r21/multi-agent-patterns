@@ -19,12 +19,12 @@ from lib import worktrees as wt  # noqa: E402
 
 
 def write_coordinator(root, run):
-    return coordinator.write(root, run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
+    return coordinator.write(root, run, diff_hash(root, super_team.diff_base(run)), rs.run_setting(run, "max_rounds"))
 
 
 def coordinator_status(root, run):
     """The status COORDINATOR.md would have now, with its reasons, one per line."""
-    state, reasons = coordinator.status(run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
+    state, reasons = coordinator.status(run, diff_hash(root, super_team.diff_base(run)), rs.run_setting(run, "max_rounds"))
     lines = ["COORDINATOR status: {}".format(state)]
     if coordinator.sandbox_line(run):
         lines.append(coordinator.sandbox_line(run))

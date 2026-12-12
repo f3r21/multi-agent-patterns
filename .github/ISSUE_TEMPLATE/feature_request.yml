@@ -1,0 +1,16 @@
+name: Idea or improvement
+description: A new guarantee, pattern change or usability improvement
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What goes wrong today, ideally on a real task
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How a hook or workflow could enforce it, and how a test would show it in positive and negative

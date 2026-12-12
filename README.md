@@ -113,7 +113,7 @@ remaining patterns is decided ([docs/milestones/v1-next.md](docs/milestones/v1-n
 
 ## Tests
 
-455 deterministic tests (no LLM calls), run in CI on every push and pull request:
+Deterministic tests (no LLM calls), run in CI on Linux and macOS for every push and pull request:
 
 ```bash
 python3 -m unittest discover -s plugin/hooks/tests   # hook and workflow tests (workflow tests skip without node)
@@ -155,6 +155,11 @@ SCOPE.md           goals, evidence, architecture and roadmap
 
 Some eval prompts and test strings are in Spanish on purpose: the recommender is tested on English and
 Spanish prompts, and those held-out prompts are frozen.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [changelog](CHANGELOG.md) and the [security policy](SECURITY.md).
+User options (`/config`) and what the plugin writes in your project are listed in [plugin/README.md](plugin/README.md).
 
 ## License
 

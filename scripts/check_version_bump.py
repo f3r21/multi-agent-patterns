@@ -5,6 +5,8 @@ Installs from the f3r21-agents marketplace update only when the version changes,
 the old version never reaches an installed copy. Evals and hook tests ship inside plugin/ but change nothing at
 run time, so they need no bump.
 
+A new version also needs its "## [<version>]" heading in CHANGELOG.md, so every installed version has notes.
+
 Usage: check_version_bump.py <base-ref>   (CI passes the pull request's base commit)"""
 import json
 import re
@@ -12,6 +14,7 @@ import subprocess
 import sys
 
 MANIFEST = "plugin/.claude-plugin/plugin.json"
+CHANGELOG = "CHANGELOG.md"
 EXEMPT = ("plugin/evals/", "plugin/hooks/tests/")
 
 
@@ -40,12 +43,24 @@ def problem(changed, old, new):
             "so installed copies update.".format(", ".join(runtime_changes(changed)[:5]), MANIFEST, new))
 
 
+def changelog_problem(old, new, changelog):
+    """None when the version is unchanged or CHANGELOG.md has its heading, else the reason."""
+    if new == old or "## [{}]".format(new) in (changelog or ""):
+        return None
+    return "version {} -> {} has no \"## [{}]\" entry in {}; add its notes.".format(old, new, new, CHANGELOG)
+
+
 def main(base):
     changed = git("diff", "--name-only", "{}...HEAD".format(base)).split()
     old = json.loads(git("show", "{}:{}".format(base, MANIFEST))).get("version")
     with open(MANIFEST) as f:
         new = json.load(f).get("version")
-    reason = problem(changed, old, new)
+    try:
+        with open(CHANGELOG) as f:
+            changelog = f.read()
+    except OSError:
+        changelog = None
+    reason = problem(changed, old, new) or changelog_problem(old, new, changelog)
     if reason:
         print("check_version_bump: " + reason, file=sys.stderr)
         return 1

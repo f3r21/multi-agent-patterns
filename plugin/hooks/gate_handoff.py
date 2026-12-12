@@ -50,7 +50,7 @@ name, scope = tool_input.get("name"), ownership.parse_scope(text)
 if not name or scope is None:
     sys.exit(0)
 if super_team.active(run):
-    problem = super_team.lanes_problem(run, rs.config()["max_rounds"])
+    problem = super_team.lanes_problem(run, rs.run_setting(run, "max_rounds"))
     if problem:
         rs.block("lane {!r} not spawned: {}".format(name, problem))
 if not scope or not all(ownership.valid_pattern(p) for p in scope):

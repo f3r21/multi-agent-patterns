@@ -89,6 +89,10 @@ the repository's origin, and he compares them with GitHub's compare view. Before
 > outside a git work tree (where the diff hash never changed, ADR-0008 amendment of the same date), and the hooks
 > write `.team/.gitignore`. Every pair runs in a git clone, so neither changes what a PATTERN arm sees or does;
 > P1 pairs before and after 0.1.1 count together.
+>
+> **Amendment (2026-12-12), plugin 0.2.0.** User options (`/config`) for `max_rounds`, `ttl_hours`, `sandbox_check`
+> and the session rule, and more `hash_exclude` defaults for non-Python build caches. Pairs keep every default
+> (`max_rounds` 3, `ttl_hours` 12, rule on), so neither arm changes and P1 pairs keep counting together.
 
 Then the pair is unblinded and the record closed. The winning branch becomes the real pull request; the other
 branch and both clones are deleted (on a tie, Fernando keeps one or neither). A pair whose PATTERN arm broke because of a plugin bug is logged

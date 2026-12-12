@@ -100,6 +100,8 @@ M1 interactive test (`docs/research/m1-interactive-test.md`):
 - **Stale verdict worked.** An edit after the PASS blocked `TaskCompleted`.
 - **A false negative.** The verifier ran the tests, so Python wrote untracked `__pycache__/*.pyc` in a fixture with no `.gitignore`. The diff hash changed, and the verdict was discarded as "the code changed during verification".
   - Fix: `diff_hash` now skips the generated artifacts listed in `plugin/hooks/config.json` `hash_exclude` (`__pycache__/`, `*.pyc`, tool caches, `node_modules/`, `.DS_Store`, `.coverage`). The exclusion applies both to untracked files and to the `git diff` pathspec.
+
+    > **Amendment (2026-12-12).** The defaults also cover non-source build caches of other ecosystems (`.venv/`, `.tox/`, `.gradle/`, `.next/`, `.turbo/`, `.nyc_output/`, `.dart_tool/`, `zig-cache/`, `*.class`, `*.o`). `max_rounds` (default 3) is a user option in `/config`, frozen into each run at start (ADR-0008 amendment of the same date).
   - Untracked files are **not** ignored wholesale: a new source file from the builder must change the hash. Ignoring all of them is the `_capture_diff` bug of Antigravity v1.2.0.
   - Regression tests: `plugin/hooks/tests/test_diff_hash.py`.
 

@@ -238,7 +238,7 @@ if pending.get("task_id") and tag(prompt, "task-id") != pending.get("task_id"):
     done()
 
 root, sid = rs.project_root(payload), payload["session_id"]
-max_rounds = rs.config()["max_rounds"]
+max_rounds = rs.run_setting(run, "max_rounds")
 status = tag(prompt, "status")
 raw = tag(prompt, "result") or ""
 result = workflow_record_result(payload, pending)

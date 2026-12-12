@@ -38,6 +38,9 @@ class Repo(unittest.TestCase):
     def commit(self, msg):
         if not os.path.isdir(os.path.join(self.repo, ".git")):
             subprocess.run(GIT + ["init", "-q"], cwd=self.repo, check=True)
+            # No detached auto maintenance racing the temp dir's cleanup (seen on macOS runners).
+            subprocess.run(["git", "config", "maintenance.auto", "false"], cwd=self.repo, check=True)
+            subprocess.run(["git", "config", "gc.auto", "0"], cwd=self.repo, check=True)
         subprocess.run(GIT + ["add", "-A"], cwd=self.repo, check=True)
         subprocess.run(GIT + ["commit", "-q", "-m", msg], cwd=self.repo, check=True)
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True,

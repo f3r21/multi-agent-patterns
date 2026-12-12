@@ -158,7 +158,7 @@ run = rs.guarded_run(payload)
 if payload.get("tool_name") == "Workflow":
     launch_args = workflow_args(payload.get("tool_input") or {})
     if super_team.active(run):
-        problem = super_team.workflow_problem(run, short, launch_args, rs.config()["max_rounds"])
+        problem = super_team.workflow_problem(run, short, launch_args, rs.run_setting(run, "max_rounds"))
     else:
         problem = super_team.diff_base_problem(run, launch_args) if short in ("verify", "review") else None
     if problem:

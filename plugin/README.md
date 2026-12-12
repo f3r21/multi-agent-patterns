@@ -44,7 +44,7 @@ Or from your shell: `claude plugin marketplace add f3r21/multi-agent-patterns`, 
 - **Hooks run on every session** (`SessionStart`, `SessionEnd`, `UserPromptSubmit`, `UserPromptExpansion`,
   `PreToolUse`, `PostToolUse`, `TaskCreated`, `TaskCompleted`). Outside an active pattern run every gate
   exits at once and blocks nothing. At session start one short line is added to the context, pointing the
-  model at the recommender for multi-file, review or risky work.
+  model at the recommender for multi-file, review or risky work (turn it off with `routing_hint`).
 - **Commands it runs:** `git` (status, diff, rev-parse, worktree, commit inside its own worktrees) and `ps`
   (to find a forked session's parent). It reads your Claude Code settings files to check whether the
   sandbox protects the run's state.
@@ -53,6 +53,12 @@ Or from your shell: `claude plugin marketplace add f3r21/multi-agent-patterns`, 
   and `COORDINATOR.md` at the end of a super-team run.
 - **Network:** the hooks make no network calls and send no telemetry. Pattern agents are ordinary Claude Code
   subagents and use your Claude Code session.
+
+## Options
+
+Set these in `/config`: `routing_hint` (the session-start line, on by default), `sandbox_check` (`warn` or
+`strict`), `max_rounds` (verify rounds before escalating, default 3) and `ttl_hours` (when a crashed run stops
+counting, default 12). The last two are frozen into each run when it starts.
 
 To remove the plugin, uninstall it and delete `.team/` from your projects.
 

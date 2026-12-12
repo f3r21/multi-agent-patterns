@@ -2,7 +2,7 @@
   "name": "multi-agent-patterns",
   "displayName": "Multi-Agent Patterns",
   "description": "Seven research-backed multi-agent patterns for Claude Code (builder+verifier, parallel lanes, best-of-N, blind council, specialist reviewers, verbatim handoff, super-team loop), enforced with hooks.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "author": {
     "name": "Fernando Ramírez Arredondo",
     "url": "https://github.com/f3r21"
@@ -25,5 +25,39 @@
   },
   "icon": "./assets/icon.png",
   "documentationUrl": "https://github.com/f3r21/multi-agent-patterns#readme",
-  "supportUrl": "https://github.com/f3r21/multi-agent-patterns/issues"
+  "supportUrl": "https://github.com/f3r21/multi-agent-patterns/issues",
+  "userConfig": {
+    "routing_hint": {
+      "type": "boolean",
+      "title": "Session routing hint",
+      "description": "At session start, add one line that points the model at the recommender before multi-file, review or risky work. It only recommends; a pattern still runs only when you name it.",
+      "default": true
+    },
+    "sandbox_check": {
+      "type": "string",
+      "title": "Sandbox check at run start",
+      "description": "warn: start the run and warn you when the sandbox does not protect .team/ and the project settings. strict: refuse to start it.",
+      "options": [
+        "warn",
+        "strict"
+      ],
+      "default": "warn"
+    },
+    "max_rounds": {
+      "type": "number",
+      "title": "Verify rounds before escalating",
+      "description": "How many FAIL rounds a pattern run allows before it stops and asks you (ADR-0001). Frozen into each run when it starts.",
+      "default": 3,
+      "min": 1,
+      "max": 10
+    },
+    "ttl_hours": {
+      "type": "number",
+      "title": "Run time-to-live (hours)",
+      "description": "A pattern run older than this is treated as ended, so a crashed run never blocks ordinary work. Frozen into each run when it starts.",
+      "default": 12,
+      "min": 1,
+      "max": 72
+    }
+  }
 }
