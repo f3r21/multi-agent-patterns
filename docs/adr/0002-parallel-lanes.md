@@ -46,6 +46,9 @@ Each guarantee with the test that exercises it in the positive and in the negati
 | L4 | A task completes only if every changed file belongs to some lane, whatever tool changed it | `::test_backstop_rejects_changed_files_outside_every_lane` (an owned file and a `.pyc` pass), `::test_backstop_is_off_without_lanes` | Same test: `stray.py` exits 2 |
 | L5 | The ownership gates are off outside a run | `::test_no_run_no_ownership_gate` | L2 and L3 inside a run |
 | L6 | A lane spawn carries the Pattern 6 blocks | `test_handoff.py`, `AgentSpawnTest::test_teammate_spawn_with_blocks_accepted` | `::test_named_teammate_spawn_without_blocks_rejected` |
+| L6a | Once every lane has been sent its shutdown request, the run does not stay open: the lead's stop is refused once with the exact `run_ctl … end` command (amendment below) | `test_lanes_end.py`, `LanesEndTest::test_stop_is_refused_once_every_lane_was_sent_its_shutdown` | `::test_it_never_loops_and_ends_with_the_run`, `::test_other_messages_patterns_and_sessions_do_nothing`, `::test_build_verify_and_no_run_are_untouched` |
+
+> **Amendment (2026-12-12).** Guarantee L6a and the `Stop` hook are new. In the release smoke test (`scripts/smoke.py`, js-lanes and go-lanes on `claude --bg`) both leads sent every lane its shutdown request, said they would end the run once the lanes confirmed, and stopped; the confirmations never woke them, and both runs stayed active. Telling the lead not to wait (skill text, 0.2.1) is a prompt rule, so the hooks now enforce it: `on_send_message.py` (`PostToolUse` on `SendMessage`) records each lane in `run.shutdown_sent`, and `on_stop.py` refuses the lead's stop once every lane is in it, with the end command (`lib/lanes_end.py`). It applies to `parallel-lanes` and `super-team` runs only, never to a teammate's own stop, and never twice in a row (`stop_hook_active`), so it cannot loop.
 
 **Workflow fallback (`lanes`).**
 
