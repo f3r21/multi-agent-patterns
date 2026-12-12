@@ -75,6 +75,10 @@ class HookTestCase(unittest.TestCase):
         self.write("textkit/slug.py", "def slugify(text):\n    return text\n")
         self.write(".gitignore", ".team/\n")
         subprocess.run(GIT + ["init", "-q"], cwd=self.root, check=True)
+        # No background `git maintenance` or auto gc in the throwaway repo: on macOS runners a detached
+        # maintenance process deleted .git/objects/maintenance.lock while cleanup's rmtree walked the tree.
+        subprocess.run(["git", "config", "maintenance.auto", "false"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "gc.auto", "0"], cwd=self.root, check=True)
         subprocess.run(GIT + ["add", "-A"], cwd=self.root, check=True)
         subprocess.run(GIT + ["commit", "-q", "-m", "base"], cwd=self.root, check=True)
 
