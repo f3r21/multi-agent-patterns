@@ -20,7 +20,7 @@ branch becomes the real pull request and `close` deletes the other branch and bo
 compared to native /code-review: both review the same commit, their outputs are saved to files and passed to
 `blind`, and nothing is pushed.
 
-The log lives outside this public repository ($DOGFOOD_DIR, default ~/.multi-agent-patterns/dogfood): task texts
+The log lives outside this public repository ($DOGFOOD_DIR, default ~/dogfood/log): task texts
 come from private repos. Only `report`'s aggregate table is meant to be committed."""
 import argparse
 import datetime
@@ -60,7 +60,7 @@ class Error(Exception):
 
 
 def log_dir():
-    return os.environ.get("DOGFOOD_DIR") or os.path.expanduser("~/.multi-agent-patterns/dogfood")
+    return os.environ.get("DOGFOOD_DIR") or os.path.expanduser("~/dogfood/log")
 
 
 def work_dir():
