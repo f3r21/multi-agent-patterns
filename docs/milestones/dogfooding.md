@@ -68,6 +68,22 @@ the repository's origin, and he compares them with GitHub's compare view. Before
 2. Which is better: A, B or tie, and why in one line.
 3. For P1 and P5: each verifier or reviewer finding marked real or false.
 
+> **Amendment (2026-12-12), harness version 2.** After the first real pair (`2026-12-11-472053c`, P1), seven
+> logistics problems in `scripts/dogfood.py` were fixed (issues #9 to #15). None changes a pattern, the SOLO
+> baseline, the assignment or the decision rules, and every change applies to both arms alike. `pair.json` records
+> `harness: 2`; a pair without it ran under version 1.
+> - Both arms get the same answer to the repository's `.mcp.json` servers (approved by default, `start --mcp deny`
+>   to refuse them), so neither waits on an approval prompt (#9).
+> - Both code arms' task ends with the same harness note: finish without waiting for input, stay on the current
+>   branch, and leave checks the environment cannot run (e.g. GPU tests) to the harness's test command (#10).
+>   This is new text in both arms' input, so P1 pairs before and after it are told apart by `harness`.
+> - `blind` records each arm's tokens, model calls, sessions, sub-agents, wall time (from the session transcripts)
+>   and the plugin's run records (verify rounds, verdict); they are shown only after `judge` (#11).
+> - `start --branch` names the pull request's branch; `close` renames the winning branch to it (#12).
+> - `judge` also takes optional reason tags (`--tag robustness=A`, fixed vocabulary), ideas from the losing arm
+>   (`--salvage`), and per-criterion marks for the task's numbered criteria, printed as a checklist by `blind`
+>   (`--criteria A=1101 B=1111`) (#13, #14, #15). `report` adds the median token ratio and the tag counts.
+
 Then the pair is unblinded and the record closed. The winning branch becomes the real pull request; the other
 branch and both clones are deleted (on a tie, Fernando keeps one or neither). A pair whose PATTERN arm broke because of a plugin bug is logged
 as a bug (opened as an issue), fixed, and not counted; the task may be run again.
