@@ -129,7 +129,7 @@ def tally(seed, proposing, ballots, names=LABELS, voters=None):
 
 
 STATUSES = ("decided", "too_few_proposals", "no_quorum", "no_synthesis")
-DECISION_CHARS = 1200
+DECISION_CHARS = 1600  # must match council.js, which says why
 RECOUNTED = ("ballots", "invalid_ballots", "scores", "first_places", "winner", "tie_break")
 SEED_QUESTION = ("Council tied on Borda and first places; winner chosen by seed. "
                  "Confirm or pick another proposal.")

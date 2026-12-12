@@ -17,6 +17,9 @@ Fixes from the release smoke test (`scripts/smoke.py`: 12 cases, every pattern o
   question's own options. The `<decisions>` line names the winner's title.
 - Every council seat votes, including one that could not propose, and a seat whose agent fails gets one
   fresh retry. Before, a lost seat left 2 proposals, which always tied and were decided by the seed.
+- The council decision may be up to 1600 characters (was 1200; the prompt still asks for about 900), and the
+  synthesizer writes dissent and open questions as plain text, one point per line. In the smoke test three of
+  five decisions went over 1200, and every synthesizer's first attempt broke its JSON at the list fields.
 - Review findings are stored with repo-relative paths, and findings that point at the same file within 3
   lines are grouped (counted, never dropped).
 

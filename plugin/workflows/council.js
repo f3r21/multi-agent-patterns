@@ -194,7 +194,9 @@ if (validCount >= MIN_BALLOTS) {
 
 // Synthesize from the winning proposal. Losing proposals reach the synthesizer only as dissent (title and
 // risks) with the voters' reasons; it never learns the mapping.
-const DECISION_CHARS = 1200
+// 1600 is set from measured lengths (Verma, arXiv 2610.33949): asked for about 900, five synthesizers in the
+// smoke test (2026-12-12) wrote 1041 to 1396; at 1200, three of five went over. Must match lib/council.py.
+const DECISION_CHARS = 1600
 const LIST_ITEMS = 5
 const ITEM_CHARS = 300
 function synthPrompt() {
@@ -209,17 +211,23 @@ function synthPrompt() {
     'hard limit), concrete ' +
     'enough to hand to the people who implement it. Do not switch to another proposal. Put ideas from the other ' +
     'proposals and the voters\' objections in dissent, and anything only a human can settle in open_questions. ' +
+    'Write dissent and open_questions as plain text, one point per line (an empty string when there is none). ' +
     'Read the repository if you need to; change nothing.'
 }
+// dissent and open_questions are plain text, one point per line: as arrays, every first synthesizer call in the
+// smoke test (5 of 5) wrote invalid JSON at the first array (bare text or XML parameter tags), and only the
+// harness's re-prompt saved it. An array is still accepted.
 function clipList(items) {
-  return Array.isArray(items) ? items.slice(0, LIST_ITEMS).map(t => clip(t, ITEM_CHARS)) : []
+  const list = Array.isArray(items) ? items
+    : typeof items === 'string' ? items.split('\n').map(t => t.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()) : []
+  return list.filter(t => typeof t === 'string' && t.trim()).slice(0, LIST_ITEMS).map(t => clip(t, ITEM_CHARS))
 }
 const SYNTH_SCHEMA = {
   type: 'object',
   properties: {
     decision: { type: 'string' },
-    dissent: { type: 'array', items: { type: 'string' } },
-    open_questions: { type: 'array', items: { type: 'string' } },
+    dissent: { type: 'string' },
+    open_questions: { type: 'string' },
   },
   required: ['decision', 'dissent', 'open_questions'],
 }

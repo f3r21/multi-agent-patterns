@@ -412,14 +412,14 @@ class DecisionLengthTest(unittest.TestCase):
         return dict(r, decision=decision)
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
-    def test_1200_code_points_pass_whatever_their_bytes(self):
-        for decision in ("a" * 1200, "é" * 1200, "😀" * 1200, "a" * 1199 + "…"):
+    def test_1600_code_points_pass_whatever_their_bytes(self):
+        for decision in ("a" * 1600, "é" * 1600, "😀" * 1600, "a" * 1599 + "…"):
             record, _ = council.process(self.pending(), True, self.result_with(decision), "completed")
             self.assertEqual(record["status"], "decided", (len(decision.encode()), record.get("reason")))
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_reason_says_what_is_wrong_with_the_decision_and_keeps_its_length(self):
-        cases = {None: ("missing", None), "  ": ("empty", 2), "a" * 1201: ("over the 1200-character cap (1201 characters)", 1201)}
+        cases = {None: ("missing", None), "  ": ("empty", 2), "a" * 1601: ("over the 1600-character cap (1601 characters)", 1601)}
         for decision, (reason, length) in cases.items():
             with self.subTest(decision=None if decision is None else len(decision)):
                 result = self.result_with(decision)
