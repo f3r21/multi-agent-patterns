@@ -94,6 +94,20 @@ the repository's origin, and he compares them with GitHub's compare view. Before
 > and the session rule, and more `hash_exclude` defaults for non-Python build caches. Pairs keep every default
 > (`max_rounds` 3, `ttl_hours` 12, rule on), so neither arm changes and P1 pairs keep counting together.
 
+> **Amendment (2026-12-12), after pair `2026-12-12-d7469e6`.** Approved by Fernando. Three logistics changes in
+> `scripts/dogfood.py`; none changes what either arm sees (`harness` stays 2), the assignment or the decision rules.
+> - Blinding: `claude logs`, attaching to an arm, or reading its transcript or `.team/` shows which arm ran the
+>   pattern. They are off limits until `judge`; `start` and `blind` print the rule. `claude agents`' status list is
+>   fine.
+> - Item 3 above (each verifier finding marked real or false) needs the findings, which belong to the PATTERN arm,
+>   so it happens after `judge`: `dogfood.py findings PAIR` lists them from the run records and
+>   `--real N ... --false N ...` marks them (`--real-count/--false-count` for a pair recorded before this
+>   amendment). `report` adds the counts and how many real ones sat in a PASS verdict, which changed no code and so
+>   cannot show in the blind judgment.
+> - `start --checkable-here y|n` records whether the task's acceptance can be checked where the arms run (both P1
+>   pairs so far needed a GPU or a window server the arms lacked). Such tasks are not excluded, which would bias the
+>   task choice; `report` lists their outcomes separately, as a subgroup of the counted pairs.
+
 Then the pair is unblinded and the record closed. The winning branch becomes the real pull request; the other
 branch and both clones are deleted (on a tie, Fernando keeps one or neither). A pair whose PATTERN arm broke because of a plugin bug is logged
 as a bug (opened as an issue), fixed, and not counted; the task may be run again.

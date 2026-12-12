@@ -2,10 +2,11 @@
 """Run the pre-registered dogfooding protocol (docs/milestones/dogfooding.md).
 
     dogfood.py start  --repo PATH --pattern P1 --task "..." [--reason "..."] [--test-cmd "..."] [--replay SHA]
-                      [--setup "..."] [--branch NAME] [--mcp approve|deny] [--no-launch]
+                      [--setup "..."] [--branch NAME] [--mcp approve|deny] [--checkable-here y|n] [--no-launch]
     dogfood.py blind  PAIR_ID [--no-push] [--a-output FILE --b-output FILE]
     dogfood.py judge  PAIR_ID --correct-a y|n --correct-b y|n --better A|B|tie --why "..." [--real N --false N]
                       [--tag robustness=A ...] [--salvage "..." ...] [--criteria A=1101 B=1111]
+    dogfood.py findings PAIR_ID [--real N ... --false N ...] [--real-count N --false-count N]
     dogfood.py close  PAIR_ID [--keep A|B|none] [--not-counted "plugin bug: ..."]
     dogfood.py cost   PAIR_ID
     dogfood.py list
@@ -20,7 +21,9 @@ turned off for SOLO, the repository's .mcp.json servers answered the same way fo
 `claude agents`. `blind` squashes each arm's work into one neutrally
 named commit, pushes both branches to the repository's origin, prints GitHub compare links and a checklist of the
 task's numbered criteria, and records each arm's cost (tokens, wall time, sessions, pattern runs), shown only after
-`judge`. The winning branch becomes the real pull request (renamed to --branch at `close`, when given) and `close`
+`judge`. Until `judge`, do not open `claude logs`, attach to an arm, or read its transcript or `.team/`: they show
+which arm ran the pattern (`claude agents`' status list is fine). After `judge`, `findings` marks each of the
+pattern's verifier findings real or false. The winning branch becomes the real pull request (renamed to --branch at `close`, when given) and `close`
 deletes the other branch and both clones. P5 (review) is
 compared to native /code-review: both review the same commit, their outputs are saved to files and passed to
 `blind`, and nothing is pushed.
@@ -66,6 +69,9 @@ HARNESS_NOTE = ("Harness note: you run unattended, so finish without waiting for
                 "leave your result in this checkout. Run the checks you can here; checks this environment cannot run "
                 "(for example ones that need a GPU) are run by the harness on the host after you finish, so do not "
                 "ask the user to run them.")
+# Printed by start and blind: what unblinds a pair before judge (amendment of 2026-12-12, after pair d7469e6).
+BLINDING = ("Until you judge, do not open `claude logs`, attach to an arm, or read its transcript or .team/: they show "
+            "which arm ran the pattern. `claude agents`' status list is fine.")
 # Why one arm was better, as `judge --tag NAME=A|B`: a fixed vocabulary, so pairs can be counted per pattern.
 TAGS = ("robustness", "edge-cases", "structure", "tests", "ux", "scope")
 USAGE = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
@@ -330,8 +336,11 @@ def pattern_runs(clone):
             if not isinstance(r, dict) or not r.get("run_id"):
                 continue
             verdict = r.get("verdict")
+            found = verdict.get("findings") if isinstance(verdict, dict) else None
             runs.append({"pattern": r.get("pattern"), "status": r.get("status"), "rounds": r.get("iterations"),
-                         "verdict": verdict.get("verdict") if isinstance(verdict, dict) else verdict})
+                         "verdict": verdict.get("verdict") if isinstance(verdict, dict) else verdict,
+                         "findings": [{k: f.get(k) for k in ("severity", "file", "line", "issue")}
+                                      for f in found or [] if isinstance(f, dict)]})
     return runs
 
 
@@ -362,11 +371,14 @@ def describe_cost(arm, c):
 
 # --- commands -------------------------------------------------------------------------------------------------
 
-def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None, pr_branch=None, mcp="approve"):
+def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None, pr_branch=None, mcp="approve",
+          checkable_here=None):
     if pattern not in COMMANDS:
         raise Error("pattern must be one of {}".format(", ".join(COMMANDS)))
     if mcp not in ("approve", "deny"):
         raise Error("--mcp takes approve or deny")
+    if checkable_here not in (None, "y", "n"):
+        raise Error("--checkable-here takes y or n")
     if pr_branch and subprocess.run(["git", "check-ref-format", "--branch", pr_branch],
                                     capture_output=True).returncode != 0:
         raise Error("--branch {!r} is not a valid branch name".format(pr_branch))
@@ -390,7 +402,8 @@ def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None
             "pr_base": None if replay or head == "HEAD" else head,
             "order": order(pair_id), "work": os.path.join(work_dir(), pair_id), "status": "running",
             "harness": HARNESS, "mcp": {"servers": servers, "answer": mcp}, "pr_branch": pr_branch,
-            "criteria": parse_criteria(task)}
+            "criteria": parse_criteria(task),
+            "checkable_here": None if checkable_here is None else checkable_here == "y"}
     try:
         for label, _, clone in arms(pair):
             res = subprocess.run(["git", "clone", "-q", "--no-checkout", repo, clone], capture_output=True, text=True)
@@ -567,6 +580,47 @@ def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None, tag
     return pair
 
 
+def verifier_findings(pair):
+    """The PATTERN arm's findings from its plugin run records (last verdict of each run), in a stable order."""
+    runs = ((pair.get("cost") or {}).get("PATTERN") or {}).get("runs") or []
+    return [dict(f, verdict=r.get("verdict")) for r in runs for f in r.get("findings") or []]
+
+
+def _indices(values, n):
+    out = []
+    for v in values or []:
+        if not (isinstance(v, int) and 1 <= v <= n) or v in out:
+            raise Error("finding numbers go from 1 to {}, each once".format(n))
+        out.append(v)
+    return out
+
+
+def mark_findings(pair_id, real=None, false=None, real_count=None, false_count=None):
+    """After judge (the findings belong to the pattern arm, so marking them before would unblind the pair): mark
+    each verifier finding real or false. A pair whose run records hold no findings takes counts instead."""
+    pair = load(pair_id)
+    if pair["status"] not in ("judged", "closed"):
+        raise Error("pair {} is {}: judge it first, the findings show which arm ran the pattern".format(
+            pair_id, pair["status"]))
+    items = verifier_findings(pair)
+    if real_count is not None or false_count is not None:
+        if items or real or false:
+            raise Error("this pair's findings are recorded: mark them by number with --real/--false")
+        if (real_count or 0) < 0 or (false_count or 0) < 0:
+            raise Error("counts cannot be negative")
+        pair["verifier_findings"] = {"real": real_count or 0, "false": false_count or 0, "items": None}
+    elif real or false:
+        r, f = _indices(real, len(items)), _indices(false, len(items))
+        if set(r) & set(f) or len(r) + len(f) != len(items):
+            raise Error("mark each of the {} findings once, as --real or --false".format(len(items)))
+        marked = [dict(item, real=i + 1 in r) for i, item in enumerate(items)]
+        pair["verifier_findings"] = {"real": len(r), "false": len(f), "items": marked}
+    else:
+        return pair, items
+    save(pair)
+    return pair, items
+
+
 def winner_label(pair):
     """The label whose branch becomes the pull request: the arm that won the pair, none on a tie."""
     result = outcome(pair)
@@ -673,6 +727,35 @@ def window_closed(pairs, today=None):
     return full or (today or datetime.date.today()) >= first + datetime.timedelta(days=WINDOW_DAYS)
 
 
+def findings_lines(pairs):
+    """Verifier findings marked after judge, per pattern: real, false, and real ones in a passing verdict (which
+    changed no code, so the blind judgment cannot see them)."""
+    out = []
+    for k in COMMANDS:
+        marked = [p["verifier_findings"] for p in pairs
+                  if p["pattern"] == k and p["status"] == "closed" and p.get("verifier_findings")]
+        if not marked:
+            continue
+        real = sum(m["real"] for m in marked)
+        false = sum(m["false"] for m in marked)
+        unseen = sum(1 for m in marked for i in m.get("items") or [] if i["real"] and i.get("verdict") == "PASS")
+        out.append("- {}: {} real, {} false over {} pair(s); {} real in a PASS verdict".format(
+            k, real, false, len(marked), unseen))
+    return (["", "Verifier findings (marked after judge):"] + out) if out else []
+
+
+def checkable_lines(pairs):
+    """Outcomes of the pairs whose criterion could not be checked where the arms ran (no GPU, no window server)."""
+    out = []
+    for k in COMMANDS:
+        res = [outcome(p) for p in pairs
+               if p["pattern"] == k and p["status"] == "closed" and p.get("checkable_here") is False]
+        if res:
+            out.append("- {}: {} pair(s), {} wins, {} losses, {} ties".format(
+                k, len(res), res.count("win"), res.count("loss"), res.count("tie")))
+    return (["", "Criterion not checkable where the arms ran (included above):"] + out) if out else []
+
+
 def report(force=False):
     pairs = all_pairs()
     if not window_closed(pairs) and not force:
@@ -687,6 +770,7 @@ def report(force=False):
         lines += ["", "Reasons (judge tags, favouring PATTERN / SOLO):"]
         lines += ["- {}: {}".format(r["pattern"], ", ".join("{} {}/{}".format(t, n["PATTERN"], n["SOLO"])
                                                          for t, n in sorted(r["reasons"].items()))) for r in tagged]
+    lines += findings_lines(pairs) + checkable_lines(pairs)
     skipped = sum(1 for p in pairs if p["status"] == "not-counted")
     return "\n".join(lines) + "\n\nNot counted (plugin bugs): {}\n".format(skipped)
 
@@ -707,6 +791,8 @@ def main(argv=None):
     s.add_argument("--branch", help="name of the pull request's branch: close renames the winning branch to it")
     s.add_argument("--mcp", choices=["approve", "deny"], default="approve",
                    help="answer for both arms to the repository's .mcp.json servers (default approve)")
+    s.add_argument("--checkable-here", choices=["y", "n"],
+                   help="can the task's acceptance be checked where the arms run (no GPU, no window server...)")
     s.add_argument("--no-launch", action="store_true", help="print the two commands instead of launching them")
     b = sub.add_parser("blind")
     b.add_argument("pair_id")
@@ -725,6 +811,12 @@ def main(argv=None):
     j.add_argument("--salvage", action="append",
                    help="an idea from the losing arm worth a follow-up (\"A: ...\" or \"B: ...\" names the arm)")
     j.add_argument("--criteria", nargs="+", help="per-criterion marks from blind's checklist: A=1101 B=1111")
+    fi = sub.add_parser("findings", help="after judge: list the pattern's verifier findings, or mark them")
+    fi.add_argument("pair_id")
+    fi.add_argument("--real", type=int, nargs="+", help="numbers of the findings that were real")
+    fi.add_argument("--false", type=int, nargs="+", help="numbers of the findings that were false")
+    fi.add_argument("--real-count", type=int, help="for a pair whose run records hold no findings")
+    fi.add_argument("--false-count", type=int)
     c = sub.add_parser("close")
     c.add_argument("pair_id")
     c.add_argument("--keep", choices=["A", "B", "none"], help="branch to keep (default: the pair's winner)")
@@ -737,7 +829,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "start":
-            pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay, a.setup, a.branch, a.mcp)
+            pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay, a.setup, a.branch, a.mcp,
+                         a.checkable_here)
             print("Pair {} started at {} in {}.".format(pair["id"], pair["base"][:7], pair["work"]))
             if pair["mcp"]["servers"]:
                 print("MCP servers in .mcp.json, {} for both arms: {}".format(
@@ -754,6 +847,9 @@ def main(argv=None):
                     raise
                 print("Both arms are running in the background as dogfood-{0}-a and dogfood-{0}-b. Follow them with "
                       "`claude agents`; attach to one only to answer it.".format(pair["id"]))
+            print(BLINDING)
+            if a.checkable_here is None and pair["pattern"] != "P5":
+                print("Not recorded: whether the criterion can be checked where the arms run (--checkable-here).")
             if pair["pattern"] == "P5":
                 print("P5: save each session's review to a file, then: dogfood.py blind {} --a-output FILE "
                       "--b-output FILE".format(pair["id"]))
@@ -763,6 +859,7 @@ def main(argv=None):
             pair, folder = blind(a.pair_id, a.a_output, a.b_output, push=not a.no_push)
             for label, link in sorted((pair.get("links") or {}).items()):
                 print("{}: {}".format(label, link))
+            print(BLINDING)
             print("Compare A and B ({0}/A.txt and {0}/B.txt hold the same diffs), then:\n  dogfood.py judge {1} "
                   "--correct-a y|n --correct-b y|n --better A|B|tie --why \"...\"".format(folder, a.pair_id))
             if pair["pattern"] == "P5":
@@ -786,6 +883,8 @@ def main(argv=None):
             for arm in ("PATTERN", "SOLO"):
                 if pair.get("cost"):
                     print(describe_cost(arm, pair["cost"].get(arm)))
+            if verifier_findings(pair):
+                print("Now mark the pattern's verifier findings: dogfood.py findings {}".format(a.pair_id))
             win = winner_label(pair)
             repo = github_slug(pair.get("origin") or "") or pair.get("origin")
             if pair["pattern"] != "P5" and win and pair.get("pr_base"):
@@ -806,6 +905,19 @@ def main(argv=None):
                 print("Tie: pick the branch to keep with close --keep A|B (or none).")
             if not (pair.get("pr_branch") and win and pair["pattern"] != "P5"):
                 print("Close it with: dogfood.py close {} (deletes the other branch and the clones)".format(a.pair_id))
+        elif a.cmd == "findings":
+            pair, items = mark_findings(a.pair_id, a.real, a.false, a.real_count, a.false_count)
+            if pair.get("verifier_findings") and (a.real or a.false or a.real_count is not None
+                                                  or a.false_count is not None):
+                print("Recorded: {real} real, {false} false.".format(**pair["verifier_findings"]))
+            elif items:
+                for i, f in enumerate(items, 1):
+                    print("{}. [{} in a {} verdict] {}:{} {}".format(i, f.get("severity"), f.get("verdict"),
+                                                                    f.get("file"), f.get("line"), f.get("issue")))
+                print("Mark each one: dogfood.py findings {} --real N ... --false N ...".format(a.pair_id))
+            else:
+                print("No findings in the run records. If the verifier reported some, give counts: "
+                      "dogfood.py findings {} --real-count N --false-count N".format(a.pair_id))
         elif a.cmd == "close":
             pair = close(a.pair_id, a.not_counted, a.keep)
             print("Pair {} {}.".format(a.pair_id, pair["status"]) + (
