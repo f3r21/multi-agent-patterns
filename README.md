@@ -58,7 +58,7 @@ in LLM judges) is summarized in [SCOPE.md §3](SCOPE.md#3-state-of-the-art-that-
 
 ## Quickstart
 
-Requirements: Claude Code (developed against 2.1.33x), git, Python 3 on macOS or Linux. Every pattern except the
+Requirements: Claude Code 2.1.333 or later, git, Python 3.8+ on macOS or Linux (Windows is not supported). Every pattern except the
 council runs only inside a git repository, because its guarantees are bound to the git diff. Run state goes to
 `.team/` in your project, which ignores itself through its own `.gitignore`. Node is only
 needed to run the workflow unit tests.

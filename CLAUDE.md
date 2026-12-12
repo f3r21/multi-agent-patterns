@@ -3,16 +3,16 @@
 Claude Code plugin implementing 7 research-backed multi-agent patterns, enforced with hooks.
 Source of truth for scope and decisions: **SCOPE.md** (read §4 before designing anything).
 
-## Working with Fernando
-- Talk to Fernando in **Spanish**. Everything that ships (agents, skills, workflows, hooks, README, ADRs) is written in **English**.
-- He is the only user for now (testbed: `arxiv-digest`); it will be published later, so keep it publishable.
+## Maintainer
+- Sessions run by the maintainer (GitHub `f3r21`) also follow `docs/internal/maintainer.md` (language, who runs `gh` and evals, merge style). Other contributors can ignore it.
+- Everything that ships (agents, skills, workflows, hooks, README, ADRs) is written in **English**.
 
 ## Working rules
-- Fernando runs `gh` and evals. Every eval command you hand him carries `--no-publish` and the right `--allow-tools`.
+- Eval commands carry `--no-publish` and the right `--allow-tools`: evals call the API and cost money.
 - A PR that changes `plugin/` (except `plugin/evals/` and `plugin/hooks/tests/`) raises `version` in `plugin/.claude-plugin/plugin.json`: patch for a fix, minor for a feature. Installs from the marketplace update only on a new version; CI enforces it (`scripts/check_version_bump.py`).
 - PRs: `gh pr create --title "..." --body-file plugin/evals/results/<name>.md`; that file is gitignored, never committed.
 - Milestone kickoffs live in `docs/milestones/<name>.md`: read the file named in the prompt.
-- `.claude/settings.json` permissions are changed only by Fernando, by hand (agents are denied edits to it).
+- `.claude/settings.json` permissions are changed only by the maintainer, by hand (agents are denied edits to it).
 
 ## Layout
 - `plugin/` — the shipped plugin (plugin root). Only `plugin.json` goes inside `plugin/.claude-plugin/`.
