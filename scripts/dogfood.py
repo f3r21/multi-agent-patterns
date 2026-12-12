@@ -214,6 +214,13 @@ def launch(pair):
             raise Error("could not launch arm {} (dogfood.py start --no-launch prints the commands)".format(label))
 
 
+def discard(pair):
+    """Remove a pair that never started: its clones and its log folder."""
+    if os.path.isdir(pair["work"]):
+        shutil.rmtree(pair["work"])
+    shutil.rmtree(os.path.dirname(pair_path(pair["id"])), ignore_errors=True)
+
+
 def holdout_tests(pair, tree):
     """Replay: bring the real commit's test files into the tree after the agents are done."""
     files = [f for f in git(pair["repo"], "diff", "--name-only", pair["base"], pair["replay"]).split() if "test" in f]
@@ -419,7 +426,11 @@ def main(argv=None):
                 for label, clone, argv in commands(pair):
                     print("{}:\n  cd {} && {}\n".format(label, shlex.quote(clone), shlex.join(argv)))
             else:
-                launch(pair)
+                try:
+                    launch(pair)
+                except Error:
+                    discard(pair)  # never ran: no record and no clones are left behind
+                    raise
                 print("Both arms are running in the background as dogfood-{0}-a and dogfood-{0}-b. Follow them with "
                       "`claude agents`; attach to one only to answer it.".format(pair["id"]))
             if pair["pattern"] == "P5":

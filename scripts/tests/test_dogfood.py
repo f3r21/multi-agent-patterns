@@ -141,6 +141,19 @@ class LifecycleTest(Repo):
         with open(os.path.join(folder, label + ".txt")) as f:
             self.assertIn("+v2", f.read())
 
+    def test_a_failed_launch_leaves_nothing_behind(self):
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        with open(os.path.join(bindir, "claude"), "w") as f:
+            f.write("#!/bin/sh\necho 'Workspace not trusted' >&2\nexit 1\n")
+        os.chmod(os.path.join(bindir, "claude"), 0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = bindir + os.pathsep + old_path
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        self.assertEqual(df.main(["start", "--repo", self.repo, "--pattern", "P1", "--task", "t"]), 1)
+        self.assertEqual(df.all_pairs(), [])
+        self.assertEqual(os.listdir(os.environ["DOGFOOD_WORK"]), [])
+
     def test_dirty_repo_refused(self):
         self.write(self.repo, "app.py", "dirty\n")
         with self.assertRaises(df.Error):
