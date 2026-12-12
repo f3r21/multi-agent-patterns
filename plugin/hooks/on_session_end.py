@@ -20,6 +20,6 @@ try:
         run = rs.update(rs.project_root(payload), payload["session_id"], bon.abandon)
         if super_team.active(run):
             root = rs.project_root(payload)
-            coordinator.write(root, run, diff_hash(root, super_team.diff_base(run)), rs.config()["max_rounds"])
+            coordinator.write(root, run, diff_hash(root, super_team.diff_base(run)), rs.run_setting(run, "max_rounds"))
 except rs.StateError:
     pass  # the session is ending; nothing left to gate

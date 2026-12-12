@@ -75,7 +75,8 @@ def parent_candidates(payload, proc_args):
 def main(proc_args=None):
     payload = rs.read_payload()
     if payload.get("source") in ("startup", "clear", "compact"):
-        rs.emit_context("SessionStart", RULE)
+        if rs.config().get("routing_hint", True):  # the user can turn it off in /config
+            rs.emit_context("SessionStart", RULE)
         return
     if payload.get("source") not in ("fork", "resume") or not payload.get("session_id"):
         return

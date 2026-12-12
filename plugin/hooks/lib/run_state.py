@@ -30,9 +30,50 @@ class StateError(Exception):
     pass
 
 
+# Options a user sets in /config (plugin.json userConfig). Claude Code exports each one to hook processes as
+# CLAUDE_PLUGIN_OPTION_<KEY>; an unset, empty or invalid value keeps the config.json default.
+OPTIONS = ("ttl_hours", "max_rounds", "sandbox_check", "routing_hint")
+# Settings frozen into a run at its start, so every reader of the run (hooks, and run_ctl.py, which Claude runs
+# through Bash without the option variables) applies the same values for the whole run.
+RUN_SETTINGS = ("ttl_hours", "max_rounds")
+
+
+def _option(key, raw):
+    """The parsed value of option `key` from its environment string, or None when it is not a valid value."""
+    raw = raw.strip()
+    try:
+        if key == "ttl_hours":
+            value = float(raw)
+            return value if value > 0 else None
+        if key == "max_rounds":
+            value = int(float(raw))
+            return value if value >= 1 and value == float(raw) else None
+    except ValueError:
+        return None
+    if key == "sandbox_check":
+        return raw if raw in ("warn", "strict") else None
+    if key == "routing_hint":
+        return {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}.get(raw.lower())
+    return None
+
+
 def config():
     with open(os.path.join(HOOKS_DIR, "config.json")) as f:
-        return json.load(f)
+        cfg = json.load(f)
+    for key in OPTIONS:
+        raw = os.environ.get("CLAUDE_PLUGIN_OPTION_" + key.upper())
+        value = _option(key, raw) if raw else None
+        if value is not None:
+            cfg[key] = value
+    return cfg
+
+
+def run_setting(run, key):
+    """A setting frozen into the run at start (RUN_SETTINGS), or the current config for a run without one."""
+    frozen = (run or {}).get("settings")
+    if isinstance(frozen, dict) and key in frozen:
+        return frozen[key]
+    return config()[key]
 
 
 def project_root(payload=None):
@@ -143,7 +184,7 @@ def load_run(root, sid):
 def is_live(run):
     if run is None or run.get("status") != "active":
         return False
-    return time.time() - float(run["started_at"]) < config()["ttl_hours"] * 3600
+    return time.time() - float(run["started_at"]) < float(run_setting(run, "ttl_hours")) * 3600
 
 
 def active_runs(root):
@@ -278,6 +319,8 @@ def start(root, sid, pattern, cwd):
             "verdict": None,
             "iterations": 0,
         }
+        cfg = config()
+        run["settings"] = {key: cfg[key] for key in RUN_SETTINGS}
         # The user's latest prompt is still the latest after a run starts or ends: keep what it named, so a
         # relaunch a hook asks for needs no new prompt (ADR-0011).
         for key in ("prompt_named", "prompt_at"):
