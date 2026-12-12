@@ -134,8 +134,9 @@ claude plugin eval plugin/evals/verify-mechanics --scaffold --no-publish \
   --allow-tools Bash Workflow Skill Read Grep Glob --max-cost-usd 2
 ```
 
-Two cases (`quality-p1-reply-ranges`, `review-arxiv`) need a frozen snapshot of a private testbed project
-(`scripts/build-eval-fixtures.sh`); the others build their own synthetic repo and run from a fresh clone.
+Five cases (`quality-p1-reply-ranges` and its two grader probes, `review-arxiv`, `review-arxiv-guided`) need a
+frozen snapshot of a private testbed project (`scripts/build-eval-fixtures.sh`); the others build their own
+synthetic repo and run from a fresh clone. [`plugin/evals/README.md`](plugin/evals/README.md) lists every case.
 
 Before a release, `scripts/smoke.py` runs every pattern once from the installed plugin in open-source repositories
 that are not Python (a JavaScript and a Go project, pinned commits) and checks what each run left behind: the run
