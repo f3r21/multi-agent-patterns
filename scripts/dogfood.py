@@ -449,6 +449,12 @@ def main(argv=None):
                 print("Branch {} won. Open it as the pull request:".format(win))
                 print("  gh pr create --repo {} --base {} --head {}".format(
                     github_slug(pair["origin"]) or pair["origin"], pair["pr_base"], branch(pair["id"], win)))
+            elif pair["pattern"] != "P5" and win and pair.get("pr_base"):
+                clone = os.path.join(pair["work"], win.lower())
+                print("Branch {} won (kept local). Push it and open the pull request:".format(win))
+                print("  git -C {} push -u origin {}".format(shlex.quote(clone), branch(pair["id"], win)))
+                print("  gh pr create --repo {} --base {} --head {}".format(
+                    github_slug(pair["origin"] or "") or pair["origin"], pair["pr_base"], branch(pair["id"], win)))
             elif pair["pattern"] != "P5" and not win:
                 print("Tie: pick the branch to keep with close --keep A|B (or none).")
             print("Close it with: dogfood.py close {} (deletes the other branch and the clones)".format(a.pair_id))
