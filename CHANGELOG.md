@@ -5,6 +5,13 @@ All notable changes to the `multi-agent-patterns` plugin. The format follows
 [Semantic Versioning](https://semver.org/). Each version here is the `version` in
 `plugin/.claude-plugin/plugin.json`; CI requires an entry for every new version.
 
+## [0.2.1] - 2026-12-12
+
+### Fixed
+- Parallel lanes and super-team end the run right after sending the shutdown requests. In the release smoke
+  test the lead of both lanes cases waited for shutdown confirmations that never arrived in a background
+  session, so the run stayed active after a verifier PASS.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
@@ -31,6 +38,7 @@ All notable changes to the `multi-agent-patterns` plugin. The format follows
   lanes, best of N, blind council, specialist reviewers, verbatim handoff, super-team loop), the recommender
   and its confirmation gate, and the hook enforcement layer.
 
+[0.2.1]: https://github.com/f3r21/multi-agent-patterns/compare/multi-agent-patterns--v0.2.0...multi-agent-patterns--v0.2.1
 [0.2.0]: https://github.com/f3r21/multi-agent-patterns/compare/multi-agent-patterns--v0.1.1...multi-agent-patterns--v0.2.0
 [0.1.1]: https://github.com/f3r21/multi-agent-patterns/compare/multi-agent-patterns--v0.1.0...multi-agent-patterns--v0.1.1
 [0.1.0]: https://github.com/f3r21/multi-agent-patterns/releases/tag/multi-agent-patterns--v0.1.0

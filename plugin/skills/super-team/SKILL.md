@@ -71,6 +71,7 @@ The hooks block `.team/` writes from Edit/Write, but only the Claude Code sandbo
    `--kind question --text "<open question>"`, or
    `--kind answer` for an answer you gave to an earlier question. An open question keeps the status from `SHIP`.
    The text must not contain `; & | < > $(` or backticks.
-6. **Close.** Shut down every teammate (one final message each). End the run with the `run_ctl … end`
-   command the hook gave you. It writes `COORDINATOR.md` at the project root, with the status computed from
+6. **Close.** Send every teammate its shutdown request (one final message each). In the same turn, end the run
+   with the `run_ctl … end` command the hook gave you; do not wait for the shutdown confirmations (ending the
+   run does not need them, and in a background session they may never arrive). It writes `COORDINATOR.md` at the project root, with the status computed from
    the run: `SHIP`, `NEEDS HUMAN REVIEW` or `IN PROGRESS`. Tell the user that status and where the file is.
