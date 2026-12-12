@@ -26,6 +26,13 @@ claude --plugin-dir ./plugin        # a session with your working copy; /reload-
 The hook tests need no API key. The end-to-end evals (`claude plugin eval`, [ADR-0009](docs/adr/0009-eval-harness.md))
 call the API and cost money; always pass `--no-publish`.
 
+## Before a release
+
+Install the new version from the marketplace and run `python3 scripts/smoke.py start`, then
+`python3 scripts/smoke.py check` once the background sessions finish. It runs each pattern in a JavaScript and a
+Go repository and writes `~/smoke/report.md`. It calls the API, runs those projects' installs and tests on your
+machine, and pushes nothing.
+
 ## Pull requests
 
 - Keep one change per pull request, with tests for each guarantee it adds or changes.

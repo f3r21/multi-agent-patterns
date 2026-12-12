@@ -137,6 +137,11 @@ claude plugin eval plugin/evals/verify-mechanics --scaffold --no-publish \
 Two cases (`quality-p1-reply-ranges`, `review-arxiv`) need a frozen snapshot of a private testbed project
 (`scripts/build-eval-fixtures.sh`); the others build their own synthetic repo and run from a fresh clone.
 
+Before a release, `scripts/smoke.py` runs every pattern once from the installed plugin in open-source repositories
+that are not Python (a JavaScript and a Go project, pinned commits) and checks what each run left behind: the run
+record, `.team/` kept out of `git status`, worktrees removed, the project's tests. It launches background sessions
+that call the API, so it is run by hand (`smoke.py start`, then `smoke.py check`).
+
 `scripts/eval.sh` is the maintainer's wrapper: it pins models, enforces a per-branch budget and requires a
 clean committed tree. It reads its API key from the macOS Keychain, so it is macOS-specific.
 
