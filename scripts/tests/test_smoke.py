@@ -71,11 +71,37 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(smoke.Error):
             smoke.prepare("t-review")
 
+    FINDING = {"file": "count.go", "line": 1, "severity": "major", "issue": "bitSize 8", "status": "confirmed"}
+
     # Positive: a finished run that left nothing behind passes every check.
     def test_clean_run_passes(self):
         clone = smoke.prepare("t-review")
-        self.record(clone)
+        self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [self.FINDING]})
         self.assertTrue(all(self.checks(clone).values()), self.checks(clone))
+
+    def test_review_cases_skip_tests_the_seed_breaks(self):
+        smoke.CASES["t-review"]["test"] = "false"
+        clone = smoke.prepare("t-review")
+        self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [self.FINDING]})
+        self.assertNotIn("tests pass", self.checks(clone))
+
+    def test_review_that_misses_the_seed(self):
+        clone = smoke.prepare("t-review")
+        self.record(clone, review={"verdict": "APPROVE", "findings": [dict(self.FINDING, file="other.go")]})
+        self.assertFalse(self.checks(clone)["seed found"])
+
+    def test_review_that_edits_code(self):
+        clone = smoke.prepare("t-review")
+        self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [self.FINDING]})
+        with open(os.path.join(clone, "new.go"), "w") as f:
+            f.write("package x\n")
+        self.assertFalse(self.checks(clone)["code untouched"])
+
+    def test_review_that_reverts_the_seed(self):
+        clone = smoke.prepare("t-review")
+        self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [self.FINDING]})
+        self.run_git(clone, "checkout", "--", "count.go")
+        self.assertFalse(self.checks(clone)["code untouched"])
 
     # Negative: each thing a run can leave behind fails its own check.
     def test_no_run_recorded(self):
@@ -102,10 +128,31 @@ class SmokeTest(unittest.TestCase):
         self.assertFalse(self.checks(clone)["worktrees cleaned"])
 
     def test_failing_tests(self):
+        del smoke.CASES["t-review"]["seed"]
         smoke.CASES["t-review"]["test"] = "false"
         clone = smoke.prepare("t-review")
         self.record(clone)
         self.assertFalse(self.checks(clone)["tests pass"])
+
+    def test_missing_toolchain_fails_tests_with_a_clear_reason(self):
+        del smoke.CASES["t-review"]["seed"]
+        smoke.CASES["t-review"]["tools"] = ("no-such-tool-xyz",)
+        clone = smoke.prepare("t-review")
+        self.record(clone)
+        _, ok, detail = [c for c in smoke.check_case("t-review", clone) if c[0] == "tests pass"][0]
+        self.assertFalse(ok)
+        self.assertIn("no-such-tool-xyz not on PATH", detail)
+
+    def test_start_refuses_a_missing_toolchain_before_cloning(self):
+        smoke.CASES["t-review"]["tools"] = ("no-such-tool-xyz",)
+        with mock.patch.object(smoke, "installed_plugin", return_value={"enabled": True, "version": "0.2.0"}):
+            with self.assertRaises(smoke.Error):
+                smoke.start(launch=False)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "t-review")))
+
+    def test_failure_line_prefers_the_failing_test(self):
+        out = "ok 1 - a\nnot ok 2 - dedupe\n# pass 1\n# duration_ms 105.1\n"
+        self.assertEqual(smoke.failure_line(out), "not ok 2 - dedupe")
 
     def test_report_marks_failures(self):
         text = smoke.report([("t-review", [("pattern ran", False, "no run recorded in .team/runs")], None)], "0.2.0")
@@ -121,6 +168,7 @@ class CasesTest(unittest.TestCase):
                 self.assertTrue(case["prompt"].startswith("/multi-agent-patterns:"))
                 self.assertTrue(case["patterns"])
                 self.assertTrue(case["test"])
+                self.assertTrue(case["tools"])
 
     def test_launch_command_is_a_background_session_with_teams_on(self):
         argv = smoke.command("go-review")

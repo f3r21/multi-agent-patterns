@@ -17,14 +17,17 @@ The plugin is whatever version you have installed: update it first (`claude plug
 multi-agent-patterns@f3r21-agents`). Each session calls the API and costs money.
 
 `check` runs when the sessions are done. For each clone it records the plugin's runs (pattern, status, verdict),
-whether the run ended, whether .team/ stays out of `git status`, whether worktrees were cleaned up, the case's
-test command, and the session's tokens and wall time. It writes $SMOKE_DIR/report.md and exits 1 if any check
+whether the run ended, whether .team/ stays out of `git status`, whether worktrees were cleaned up, and the
+session's tokens and wall time. A review case passes when the review reports the seeded file and the code is left
+as seeded; every other case runs its test command. `start` refuses cases whose toolchain (node and npm, go) is not
+on PATH. It writes $SMOKE_DIR/report.md and exits 1 if any check
 failed. Nothing is pushed anywhere; delete $SMOKE_DIR when done."""
 import argparse
 import datetime
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -37,12 +40,14 @@ UNATTENDED = ("Smoke-test note: you run unattended, so finish without waiting fo
 SETTINGS = {"worktree": {"bgIsolation": "none"}, "env": {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"}}
 
 SLUGIFY = {"url": "https://github.com/sindresorhus/slugify.git", "sha": "99b35c2b0d6ccfad2b96ba9ce6997c6365b9a4b7",
-           "setup": "npm install --no-audit --no-fund", "test": "node --test"}
+           "setup": "npm install --no-audit --no-fund", "test": "node --test", "tools": ("node", "npm")}
 PFLAG = {"url": "https://github.com/spf13/pflag.git", "sha": "226db18e8810b68265da42f89c7d1df79ce5e067",
-         "setup": None, "test": "go test ./..."}
+         "setup": None, "test": "go test ./...", "tools": ("go",)}
 
 # id -> repo, the command and task, the run patterns that count as this case running, and an optional seed
-# (path, old text, new text) left uncommitted for the review cases.
+# (path, old text, new text) left uncommitted for the review cases. A seeded case is not checked with its
+# tests (the seed is meant to break them): it passes when the review reports the seeded file and the
+# working tree still differs from the pinned commit only by the seed (review is read-only).
 CASES = {
     "js-build-verify": dict(SLUGIFY, patterns=("build-verify",), prompt=(
         "/multi-agent-patterns:build-verify Add a `maxLength` option to slugify: truncate the slug to at most that "
@@ -176,8 +181,13 @@ def start(only=None, launch=True):
         raise Error("{} is not installed and enabled: claude plugin install {}".format(dogfood.PLUGIN_ID,
                                                                                      dogfood.PLUGIN_ID))
     print("Plugin {} {}".format(dogfood.PLUGIN_ID, plugin.get("version")))
+    cases = selected(only)
+    missing = {t for c in cases for t in missing_tools(CASES[c])}
+    if missing:
+        raise Error("not on PATH: {}. Install it (or pass --only with the cases you can run).".format(
+            ", ".join(sorted(missing))))
     state = load_state()
-    for case_id in selected(only):
+    for case_id in cases:
         clone = prepare(case_id)
         argv = command(case_id)
         state[case_id] = {"clone": clone, "started": datetime.datetime.now().isoformat(timespec="seconds")}
@@ -220,11 +230,56 @@ def check_case(case_id, clone, run_tests=True):
     stale = os.path.isdir(leftover) and os.listdir(leftover)
     checks.append(("worktrees cleaned", not trees and not stale, "; ".join(trees[:3]) or (
         "left in .claude/worktrees: " + ", ".join(sorted(os.listdir(leftover))[:3]) if stale else "")))
-    if run_tests and case.get("test"):
-        res = subprocess.run(case["test"], shell=True, cwd=clone, capture_output=True, text=True)
-        tail = (res.stdout + res.stderr).strip().splitlines()[-1:] or [""]
-        checks.append(("tests pass", res.returncode == 0, "`{}`: {}".format(case["test"], tail[0][:120])))
+    if case.get("seed"):
+        path = case["seed"][0]
+        found = [f for f in review_findings(clone) if f.get("file") == path]
+        checks.append(("seed found", bool(found), "{}:{} {}".format(path, found[0].get("line"), found[0].get(
+            "severity")) if found else "no review finding on " + path))
+        changed = sorted(set(git(clone, "diff", "--name-only", "HEAD").split()) | set(
+            line[3:] for line in status.splitlines() if line.startswith("??") and ".team" not in line))
+        checks.append(("code untouched", changed == [path], "changed: " + ", ".join(changed[:5])
+                       if changed != [path] else ""))
+    elif run_tests and case.get("test"):
+        missing = missing_tools(case)
+        if missing:
+            checks.append(("tests pass", False, "{} not on PATH: install it, then rerun check".format(
+                ", ".join(missing))))
+        else:
+            res = subprocess.run(case["test"], shell=True, cwd=clone, capture_output=True, text=True)
+            checks.append(("tests pass", res.returncode == 0, "`{}`: {}".format(case["test"], failure_line(
+                res.stdout + res.stderr) if res.returncode else "")))
     return checks
+
+
+def missing_tools(case):
+    return [t for t in case.get("tools", ()) if not shutil.which(t)]
+
+
+def failure_line(output):
+    """The first line that names a failure (node's `not ok`, go's `--- FAIL`, a shell error), else the last."""
+    lines = [line.strip() for line in output.strip().splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith(("not ok", "--- FAIL", "FAIL", "Error", "error")) or "not found" in line:
+            return line[:160]
+    return lines[-1][:160] if lines else ""
+
+
+def review_findings(clone):
+    """Non-refuted findings of every review the plugin recorded in the clone (run["review"]["findings"])."""
+    findings = []
+    folder = os.path.join(clone, ".team", "runs")
+    for sub in (folder, os.path.join(folder, "history")):
+        if not os.path.isdir(sub):
+            continue
+        for name in sorted(n for n in os.listdir(sub) if n.endswith(".json")):
+            try:
+                with open(os.path.join(sub, name)) as f:
+                    review = (json.load(f) or {}).get("review")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(review, dict) and isinstance(review.get("findings"), list):
+                findings += [f for f in review["findings"] if isinstance(f, dict)]
+    return findings
 
 
 def describe_session(cost):
