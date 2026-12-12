@@ -175,17 +175,21 @@ def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None
             "reason": reason, "test_cmd": test_cmd, "replay": replay, "origin": origin,
             "pr_base": None if replay or head == "HEAD" else head,
             "order": order(pair_id), "work": os.path.join(work_dir(), pair_id), "status": "running"}
-    for label, _, clone in arms(pair):
-        res = subprocess.run(["git", "clone", "-q", "--no-checkout", repo, clone], capture_output=True, text=True)
-        if res.returncode != 0:
-            raise Error("git clone: {}".format(res.stderr.strip()))
-        git(clone, "switch", "-q", "-c", branch(pair_id, label), base)
-        if origin:
-            git(clone, "remote", "set-url", "origin", origin)
-        if setup:
-            res = subprocess.run(setup, shell=True, cwd=clone, capture_output=True, text=True)
+    try:
+        for label, _, clone in arms(pair):
+            res = subprocess.run(["git", "clone", "-q", "--no-checkout", repo, clone], capture_output=True, text=True)
             if res.returncode != 0:
-                raise Error("--setup failed in {}: {}".format(clone, (res.stdout + res.stderr)[-500:]))
+                raise Error("git clone: {}".format(res.stderr.strip()))
+            git(clone, "switch", "-q", "-c", branch(pair_id, label), base)
+            if origin:
+                git(clone, "remote", "set-url", "origin", origin)
+            if setup:
+                res = subprocess.run(setup, shell=True, cwd=clone, capture_output=True, text=True)
+                if res.returncode != 0:
+                    raise Error("--setup failed in {}: {}".format(clone, (res.stdout + res.stderr)[-500:]))
+    except Error:
+        discard(pair)  # a pair that could not be set up leaves no clones behind
+        raise
     save(pair)
     return pair
 

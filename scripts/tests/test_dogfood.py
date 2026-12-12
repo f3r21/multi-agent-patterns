@@ -154,6 +154,12 @@ class LifecycleTest(Repo):
         self.assertEqual(df.all_pairs(), [])
         self.assertEqual(os.listdir(os.environ["DOGFOOD_WORK"]), [])
 
+    def test_a_failed_setup_leaves_nothing_behind(self):
+        with self.assertRaises(df.Error):
+            df.start(self.repo, "P1", "t", setup="exit 3")
+        self.assertEqual(df.all_pairs(), [])
+        self.assertEqual(os.listdir(os.environ["DOGFOOD_WORK"]), [])
+
     def test_dirty_repo_refused(self):
         self.write(self.repo, "app.py", "dirty\n")
         with self.assertRaises(df.Error):
