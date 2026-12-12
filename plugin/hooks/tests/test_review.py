@@ -295,6 +295,28 @@ class PathInvalidTest(HookTestCase):
         rec, r = self.persisted(*[dict(finding("major"), file=fl, line=ln) for fl, ln, _ in cases])
         self.assertEqual(len(rec["findings"]), len(cases))
         got = {(f["file"], f["line"]): f["path_invalid"] for f in rec["findings"]}
-        self.assertEqual(got, {(fl, ln): bad for fl, ln, bad in cases})
+        # An absolute path inside the repo is stored relative; one outside it is kept as given.
+        self.assertEqual(got, {(os.path.relpath(fl, self.root) if fl.startswith(self.root + os.sep) else fl, ln): bad
+                               for fl, ln, bad in cases})
         self.assertEqual(rec["path_invalid"], 4)
         self.assertIn("4 finding(s) point to a file:line", self.context(r))
+        self.assertNotIn(self.root, json.dumps([f["file"] for f in rec["findings"] if f["file"] != outside]))
+
+    def test_findings_near_the_same_line_are_grouped_not_dropped(self):
+        a = dict(finding("major"), file="textkit/slug.py", line=2, dimension="edge-case")
+        b = dict(finding("nit"), file=os.path.join(self.root, "textkit/slug.py"), line=3, dimension="security")
+        c = dict(finding("major"), file="textkit/slug.py", line=2, dimension="simplicity")
+        far = dict(finding("major"), file="textkit/slug.py", line=9, dimension="edge-case")
+        other = dict(finding("major"), file="textkit/files.py", line=2, dimension="edge-case")
+        rec, r = self.persisted(a, b, c, far, other)
+        self.assertEqual(len(rec["findings"]), 5)
+        self.assertEqual(rec["verdict"], "CHANGES_REQUESTED")
+        groups = [(f["file"], f["line"], f.get("reported_by"), f.get("duplicate_of")) for f in rec["findings"]]
+        self.assertEqual(groups, [("textkit/slug.py", 2, 3, None), ("textkit/slug.py", 2, None, 0),
+                                  ("textkit/slug.py", 9, None, None), ("textkit/files.py", 2, None, None),
+                                  ("textkit/slug.py", 3, None, 0)])
+        self.assertEqual(rec["duplicates"], 2)
+        ctx = self.context(r)
+        self.assertIn("2 finding(s) repeat another one", ctx)
+        self.assertIn("reported 3 times near this line", ctx)
+        self.assertEqual(ctx.count("textkit/slug.py:2 "), 1)

@@ -185,8 +185,44 @@ def workflow_record_result(payload, pending):
     return record.get("result")
 
 
+def relative_paths(record, root):
+    """Store review findings with repo-relative paths: reviewers often report absolute ones (smoke test
+    2026-12-12), which leak the user's home and break comparisons. A path outside the repo is kept as given
+    (mark_invalid_paths flags it). Verify records are not touched: the journal cross-check compares them."""
+    real_root = os.path.realpath(root)
+    for f in record["findings"] + record["refuted"]:
+        if isinstance(f.get("file"), str) and os.path.isabs(f["file"]):
+            path = os.path.realpath(f["file"])
+            if os.path.commonpath([real_root, path]) == real_root:
+                f["file"] = os.path.relpath(path, real_root)
+
+
+NEAR_LINES = 3
+
+
+def group_duplicates(record):
+    """Group findings that point at the same file within NEAR_LINES lines, across reviewers. Nothing is dropped
+    and the verdict is unchanged: the first finding of a group (the most severe, as findings are sorted) gets
+    `reported_by` (how many findings the group has) and every other one `duplicate_of` (its index). Agreement
+    between reviewers is a signal, so it is counted instead of discarded."""
+    findings = record["findings"]
+    for i, f in enumerate(findings):
+        if "duplicate_of" in f or not isinstance(f.get("line"), int):
+            continue
+        group = [j for j in range(i + 1, len(findings))
+                 if "duplicate_of" not in findings[j] and findings[j].get("file") == f.get("file")
+                 and isinstance(findings[j].get("line"), int) and abs(findings[j]["line"] - f["line"]) <= NEAR_LINES]
+        for j in group:
+            findings[j]["duplicate_of"] = i
+        if group:
+            f["reported_by"] = len(group) + 1
+    record["duplicates"] = sum(1 for f in findings if "duplicate_of" in f)
+
+
 def finding_line(f):
     line = "[{}/{}] {}:{} {}".format(f["severity"], f["status"], f["file"], f["line"], f["issue"])
+    if f.get("reported_by"):
+        line += " (reported {} times near this line)".format(f["reported_by"])
     return line + (" (file:line not found in the repo)" if f.get("path_invalid") else "")
 
 
@@ -326,7 +362,9 @@ elif current != pending.get("diff_sha"):
 else:
     record = (verify_record if kind == "verify" else review_record)(result, current)
     if kind == "review":
+        relative_paths(record, root)
         mark_invalid_paths(record, root)
+        group_duplicates(record)
     record.update(diff_sha=current, tool_use_id=pending.get("tool_use_id"), wf_run_id=pending.get("wf_run_id"))
     message = None
 
@@ -368,12 +406,14 @@ elif record is not None:
     message = "Review {} recorded for diff {}: {} finding(s) ({} unverified), {} refuted, {} over the cap ({} blocker/major).".format(
         record["verdict"], current[:12], len(record["findings"]), record["unverified"], len(record["refuted"]),
         record["capped"], record["capped_blocking"])
+    if record.get("duplicates"):
+        message += " {} finding(s) repeat another one near the same line and are listed once.".format(record["duplicates"])
     if record["path_invalid"]:
         message += " {} finding(s) point to a file:line that does not exist in the repo.".format(record["path_invalid"])
     if record.get("coerced"):
         message += " (The result said APPROVE, but a blocker or major finding makes it CHANGES_REQUESTED.)"
     if record["findings"]:
-        message += " Findings: " + "; ".join(finding_line(f) for f in record["findings"])
+        message += " Findings: " + "; ".join(finding_line(f) for f in record["findings"] if "duplicate_of" not in f)
     if super_team.active(updated) and record["verdict"] == "CHANGES_REQUESTED":
         message += " " + super_team.loop_message(updated["loop_iterations"], max_rounds)
 emit(with_ended(message, updated))
