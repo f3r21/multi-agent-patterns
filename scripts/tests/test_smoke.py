@@ -85,6 +85,12 @@ class SmokeTest(unittest.TestCase):
         self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [self.FINDING]})
         self.assertNotIn("tests pass", self.checks(clone))
 
+    def test_seed_found_with_an_absolute_path(self):
+        clone = smoke.prepare("t-review")
+        absolute = dict(self.FINDING, file=os.path.join(clone, "count.go"))
+        self.record(clone, review={"verdict": "CHANGES_REQUESTED", "findings": [absolute]})
+        self.assertTrue(self.checks(clone)["seed found"])
+
     def test_review_that_misses_the_seed(self):
         clone = smoke.prepare("t-review")
         self.record(clone, review={"verdict": "APPROVE", "findings": [dict(self.FINDING, file="other.go")]})

@@ -232,7 +232,10 @@ def check_case(case_id, clone, run_tests=True):
         "left in .claude/worktrees: " + ", ".join(sorted(os.listdir(leftover))[:3]) if stale else "")))
     if case.get("seed"):
         path = case["seed"][0]
-        found = [f for f in review_findings(clone) if f.get("file") == path]
+        # Reviewers report the file relative to the repo or as an absolute path (seen in the pilot).
+        target = os.path.realpath(os.path.join(clone, path))
+        found = [f for f in review_findings(clone) if isinstance(f.get("file"), str)
+                 and os.path.realpath(os.path.join(clone, f["file"])) == target]
         checks.append(("seed found", bool(found), "{}:{} {}".format(path, found[0].get("line"), found[0].get(
             "severity")) if found else "no review finding on " + path))
         changed = sorted(set(git(clone, "diff", "--name-only", "HEAD").split()) | set(
