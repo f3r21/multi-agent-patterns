@@ -108,6 +108,30 @@ the repository's origin, and he compares them with GitHub's compare view. Before
 >   pairs so far needed a GPU or a window server the arms lacked). Such tasks are not excluded, which would bias the
 >   task choice; `report` lists their outcomes separately, as a subgroup of the counted pairs.
 
+> **Amendment (2026-12-13), after pair `2026-12-12-1e8cc04`: mechanical score before the verdict.** Approved by
+> Fernando. Applies to pairs started from this date (`pair.json` records `scoring: 1`); earlier pairs keep the
+> judgment they had. Nothing changes what either arm sees (`harness` stays 2), and the win and loss definitions below
+> stay as they are. In that pair, as in the one before, both arms were correct and every difference came from
+> builder variation; the verdict was settled by mutation testing that Fernando ran by hand. This makes that step
+> explicit and the same for every pair.
+> - `dogfood.py score PAIR` runs after `blind` and before `judge`, on each arm's squashed commit (so new files are
+>   part of the diff), and shows A and B only, so the pair stays blind. Steps in order: **gates** (the pair's
+>   `--test-cmd`), **oracle**, **mutation** testing on the diff with each arm's own tests, **diff** size (the smaller
+>   leads only when at least 10% smaller). The first step that separates the arms names the leader.
+> - The oracle is written from the task text only and frozen before `blind` (`start --oracle DIR --oracle-cmd`, or
+>   `dogfood.py oracle PAIR DIR` while the arms run), so it cannot be fitted to either result. A thin per-arm adapter
+>   may be passed to `score --adapter A=DIR`; its size is recorded. How the oracle itself was checked (for example,
+>   a wrong formula that it must fail) goes in `score --oracle-check`.
+> - Mutation testing uses `cargo mutants --in-diff` for Cargo projects, or `start --mutation-cmd` (run with `$BASE`
+>   set, leaving `mutants.out/` or printing `{"caught": N, "missed": [...]}`). Mutants missed by both arms, matched
+>   without line numbers (usually moved code), are reported apart and left out of the comparison.
+> - `judge` on a scored pair needs the score, `--followed-score y|n` and `--margin near|clear`. `report` counts near
+>   ties and how often the verdict followed the score, per pattern.
+> - Noted for after P1's five pairs, not applied now: a verifier that writes spec-derived tests before reading the
+>   builder's code, runs mutation testing on the diff and reports each survivor, and backs numeric-limit claims with
+>   a computed number. If it then wins only through mutation testing, the third arm under "Not in this round"
+>   (SOLO plus one instruction) is the comparison that would tell.
+
 Then the pair is unblinded and the record closed. The winning branch becomes the real pull request; the other
 branch and both clones are deleted (on a tie, Fernando keeps one or neither). A pair whose PATTERN arm broke because of a plugin bug is logged
 as a bug (opened as an issue), fixed, and not counted; the task may be run again.
