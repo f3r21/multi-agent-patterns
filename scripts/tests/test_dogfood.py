@@ -56,6 +56,14 @@ class LifecycleTest(Repo):
         subprocess.run(["git", "init", "-q", "--bare", self.origin], check=True)
         subprocess.run(["git", "remote", "add", "origin", self.origin], cwd=self.repo, check=True)
 
+    def judge(self, pair_id, *args, **kw):
+        """judge as a scored pair needs it: the score first, then --followed-score and --margin."""
+        if df.load(pair_id).get("scoring") and df.load(pair_id)["status"] == "blinded":
+            df.score(pair_id)
+            kw.setdefault("followed_score", "y")
+            kw.setdefault("margin", "clear")
+        return df.judge(pair_id, *args, **kw)
+
     def clones(self, pair):
         return {arm: clone for _, arm, clone in df.arms(pair)}
 
@@ -111,11 +119,11 @@ class LifecycleTest(Repo):
                                         text=True).stdout, "")
 
         pattern_label = "A" if pair["order"][0] == "PATTERN" else "B"
-        pair = df.judge(pair["id"], "y", "y", pattern_label, "covers the edge case")
+        pair = self.judge(pair["id"], "y", "y", pattern_label, "covers the edge case")
         self.assertEqual(pair["judgment"]["better"], "PATTERN")
         self.assertEqual(df.winner_label(pair), pattern_label)
         with self.assertRaises(df.Error):
-            df.judge(pair["id"], "y", "y", "A", "again")  # judged once only
+            self.judge(pair["id"], "y", "y", "A", "again")  # judged once only
         pair = df.close(pair["id"])
         self.assertEqual(pair["status"], "closed")
         self.assertEqual(self.remote_branches(), [df.branch(pair["id"], pattern_label)])
@@ -181,7 +189,7 @@ class LifecycleTest(Repo):
         pair, _ = df.blind(pair["id"], push=False)
         self.assertEqual(self.remote_branches(), [])
         solo_label = "A" if pair["order"][0] == "SOLO" else "B"
-        df.judge(pair["id"], "y", "y", solo_label, "simpler")
+        self.judge(pair["id"], "y", "y", solo_label, "simpler")
         pair = df.close(pair["id"])
         self.assertTrue(os.path.isdir(clones["SOLO"]))
         self.assertFalse(os.path.isdir(clones["PATTERN"]))
@@ -321,10 +329,11 @@ class LifecycleTest(Repo):
         self.assertEqual(solo["session"]["tokens"]["input_tokens"], 40)
         self.assertEqual(solo["runs"], [])
 
+        df.score(pair["id"])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(df.main(["judge", pair["id"], "--correct-a", "y", "--correct-b", "y", "--better",
-                                      "tie", "--why", "same"]), 0)
+                                      "tie", "--why", "same", "--followed-score", "y", "--margin", "near"]), 0)
         self.assertIn("PATTERN: 1,118 tokens in (1,000 from cache), 74 out", out.getvalue())
         self.assertIn("run build-verify done: 2 round(s), verdict PASS", out.getvalue())
 
@@ -343,7 +352,7 @@ class LifecycleTest(Repo):
         self.write(self.clones(pair)["SOLO"], "app.py", "x = 3\n")
         pair, _ = df.blind(pair["id"])
         solo = "A" if pair["order"][0] == "SOLO" else "B"
-        df.judge(pair["id"], "y", "y", solo, "simpler")
+        self.judge(pair["id"], "y", "y", solo, "simpler")
         pair = df.close(pair["id"])
         self.assertEqual(pair["pr_head"], "feat/52-restore")
         self.assertEqual(self.remote_branches(), [])  # no dogfood/ branch is left
@@ -356,7 +365,7 @@ class LifecycleTest(Repo):
         clones = self.clones(pair)
         self.write(clones["SOLO"], "app.py", "x = 3\n")
         pair, _ = df.blind(pair["id"], push=False)
-        df.judge(pair["id"], "y", "y", "A" if pair["order"][0] == "SOLO" else "B", "simpler")
+        self.judge(pair["id"], "y", "y", "A" if pair["order"][0] == "SOLO" else "B", "simpler")
         df.close(pair["id"])
         head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=clones["SOLO"],
                               capture_output=True, text=True).stdout.strip()
@@ -365,7 +374,7 @@ class LifecycleTest(Repo):
     def test_without_branch_the_dogfood_branch_is_kept(self):
         pair = df.start(self.repo, "P1", "t")
         pair, _ = df.blind(pair["id"])
-        df.judge(pair["id"], "y", "y", "A", "first")
+        self.judge(pair["id"], "y", "y", "A", "first")
         self.assertEqual(df.close(pair["id"])["pr_head"], df.branch(pair["id"], "A"))
 
     def test_invalid_branch_name_refused(self):
@@ -380,7 +389,7 @@ class LifecycleTest(Repo):
         self.assertEqual(pair["criteria"], ["first", "second", "third"])
         pair, _ = df.blind(pair["id"], push=False)
         a, b = pair["order"]
-        pair = df.judge(pair["id"], "y", "y", "A", "a is safer", tags=["robustness=A", "ux=B"],
+        pair = self.judge(pair["id"], "y", "y", "A", "a is safer", tags=["robustness=A", "ux=B"],
                         salvage=["window visible", "A: keep the lock"], criteria=["A=111", "B=101"])
         j = pair["judgment"]
         self.assertEqual(j["tags"], {"robustness": a, "ux": b})
@@ -394,11 +403,11 @@ class LifecycleTest(Repo):
                dict(criteria=["A=1"]), dict(criteria=["A=12"]), dict(criteria=["C=11"])]
         for kw in bad:
             with self.assertRaises(df.Error, msg=kw):
-                df.judge(pair["id"], "y", "y", "A", "w", **kw)
+                self.judge(pair["id"], "y", "y", "A", "w", **kw)
         with self.assertRaises(df.Error):
-            df.judge(pair["id"], "y", "y", "tie", "w", salvage=["whose?"])
+            self.judge(pair["id"], "y", "y", "tie", "w", salvage=["whose?"])
         self.assertEqual(df.load(pair["id"])["status"], "blinded")  # nothing was recorded
-        pair = df.judge(pair["id"], "y", "y", "tie", "w", salvage=["B: this one"])
+        pair = self.judge(pair["id"], "y", "y", "tie", "w", salvage=["B: this one"])
         self.assertNotIn("tags", pair["judgment"])
 
     def test_criteria_marks_need_numbered_criteria(self):
@@ -406,7 +415,7 @@ class LifecycleTest(Repo):
         self.assertEqual(pair["criteria"], [])
         pair, _ = df.blind(pair["id"], push=False)
         with self.assertRaises(df.Error):
-            df.judge(pair["id"], "y", "y", "A", "w", criteria=["A=1"])
+            self.judge(pair["id"], "y", "y", "A", "w", criteria=["A=1"])
 
     # Amendment of 2026-12-12 (after pair d7469e6): verifier findings, the sandbox flag, the blinding notice.
     def test_verifier_findings_are_marked_only_after_judge(self):
@@ -422,7 +431,7 @@ class LifecycleTest(Repo):
         self.assertEqual(len(df.verifier_findings(pair)), 2)
         with self.assertRaises(df.Error):
             df.mark_findings(pair["id"], real=[1, 2])  # before judge it would unblind the pair
-        df.judge(pair["id"], "y", "y", "tie", "same")
+        self.judge(pair["id"], "y", "y", "tie", "same")
         _, items = df.mark_findings(pair["id"])
         self.assertEqual([i["issue"] for i in items], ["AppKit path not run", "no Save test"])
         for kw in (dict(real=[1]), dict(real=[1], false=[1]), dict(real=[3], false=[1]),
@@ -437,7 +446,7 @@ class LifecycleTest(Repo):
         pair = df.start(self.repo, "P1", "fix x")
         self.assertIsNone(pair["checkable_here"])
         pair, _ = df.blind(pair["id"], push=False)
-        df.judge(pair["id"], "y", "y", "A", "w")
+        self.judge(pair["id"], "y", "y", "A", "w")
         with self.assertRaises(df.Error):
             df.mark_findings(pair["id"], real=[1])
         pair, _ = df.mark_findings(pair["id"], real_count=2, false_count=0)
@@ -460,6 +469,74 @@ class LifecycleTest(Repo):
         with contextlib.redirect_stdout(out):
             self.assertEqual(df.main(["blind", pair_id, "--no-push"]), 0)
         self.assertIn(df.BLINDING, out.getvalue())
+
+    # Amendment of 2026-12-13 (after pair 1e8cc04): the mechanical score, shown as A/B before judge.
+    def oracle_dir(self):
+        d = os.path.join(self.tmp, "oracle")
+        self.write(d, "oracle_check.sh", 'grep -q "x = 2" app.py\n')
+        return d
+
+    def test_oracle_is_frozen_before_blind_only(self):
+        with self.assertRaises(df.Error):
+            df.start(self.repo, "P1", "t", oracle=self.oracle_dir())  # needs its command
+        pair = df.start(self.repo, "P1", "fix x", oracle=self.oracle_dir(), oracle_cmd="sh oracle_check.sh")
+        self.assertEqual(pair["oracle"]["files"], ["oracle_check.sh"])
+        self.assertEqual(len(pair["oracle"]["sha256"]), 64)
+        df.blind(pair["id"], push=False)
+        with self.assertRaises(df.Error):
+            df.set_oracle(df.load(pair["id"]), self.oracle_dir(), "sh oracle_check.sh")  # arms already seen
+
+    def test_score_oracle_decides_when_gates_tie_and_the_clone_stays_clean(self):
+        pair = df.start(self.repo, "P1", "fix x", test_cmd="true", oracle=self.oracle_dir(),
+                        oracle_cmd="sh oracle_check.sh")
+        clones = self.clones(pair)
+        self.write(clones["PATTERN"], "app.py", "x = 2\n")
+        self.write(clones["SOLO"], "app.py", "x = 3\n")
+        df.blind(pair["id"], push=False)
+        with self.assertRaises(df.Error):
+            df.judge(pair["id"], "y", "y", "A", "w", followed_score="y", margin="clear")  # score first
+        pair = df.score(pair["id"])
+        sc = pair["score"]
+        pattern_label = "AB"[pair["order"].index("PATTERN")]
+        self.assertEqual((sc["leads"]["gates"], sc["decided_by"], sc["leader"]), (None, "oracle", pattern_label))
+        self.assertIn("Leader: {} (decided by oracle)".format(pattern_label), df.score_table(sc))
+        for clone in clones.values():
+            self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True,
+                                            text=True).stdout, "")
+            self.assertEqual(subprocess.run(["git", "worktree", "list"], cwd=clone, capture_output=True,
+                                            text=True).stdout.count("\n"), 1)
+        with self.assertRaises(df.Error):
+            df.judge(pair["id"], "y", "y", "A", "w")  # --followed-score and --margin are required
+        pair = df.judge(pair["id"], "y", "y", pattern_label, "oracle", followed_score="y", margin="clear")
+        self.assertEqual((pair["judgment"]["followed_score"], pair["judgment"]["margin"]), (True, "clear"))
+
+    def test_score_mutation_leaves_out_mutants_missed_by_both(self):
+        cmd = ("if grep -q 'x = 2' app.py; then echo '{\"caught\": 3, \"missed\": [\"lib.py:9:1: shared op\"]}'; "
+               "else echo '{\"caught\": 2, \"missed\": [\"lib.py:4:2: shared op\", \"app.py:1:1: replace x\"]}'; fi")
+        pair = df.start(self.repo, "P1", "fix x", mutation_cmd=cmd)
+        clones = self.clones(pair)
+        self.write(clones["PATTERN"], "app.py", "x = 2\n")
+        self.write(clones["SOLO"], "app.py", "x = 3\n")
+        df.blind(pair["id"], push=False)
+        sc = df.score(pair["id"])["score"]
+        pattern_label = "AB"[pair["order"].index("PATTERN")]
+        self.assertEqual(sc["shared_missed"], ["lib.py: shared op"])
+        self.assertEqual((sc["decided_by"], sc["leader"]), ("mutation", pattern_label))
+
+    def test_score_is_refused_for_old_pairs_and_p5(self):
+        pair = df.start(self.repo, "P5", "review")
+        self.assertNotIn("scoring", pair)
+        with self.assertRaises(df.Error):
+            df.start(self.repo, "P5", "review", oracle=self.oracle_dir(), oracle_cmd="true")
+        pair = df.start(self.repo, "P1", "fix x")
+        pair.pop("scoring")
+        df.save(pair)
+        df.blind(pair["id"], push=False)
+        with self.assertRaises(df.Error):
+            df.score(pair["id"])
+        with self.assertRaises(df.Error):
+            df.judge(pair["id"], "y", "y", "A", "w", followed_score="y")
+        self.assertEqual(df.judge(pair["id"], "y", "y", "A", "w", margin="near")["judgment"]["margin"], "near")
 
     def test_github_slug(self):
         self.assertEqual(df.github_slug("git@github.com:f3r21/x.git"), "f3r21/x")
@@ -525,6 +602,22 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(df.findings_lines(pairs)[2], "- P1: 3 real, 1 false over 2 pair(s); 2 real in a PASS verdict")
         self.assertEqual(df.checkable_lines(pairs)[2], "- P1: 1 pair(s), 0 wins, 1 losses, 0 ties")
         self.assertEqual(df.findings_lines([closed("P1", True, True, "tie")]), [])
+
+    def test_diff_size_leads_only_past_the_margin(self):
+        def rows(da, db):
+            return {"A": {"gates": True, "diff": da}, "B": {"gates": True, "diff": db}}
+        self.assertEqual(df.score_leads(rows(100, 95), None)["diff"], None)
+        self.assertEqual(df.score_leads(rows(100, 80), None)["diff"], "B")
+        self.assertEqual(df.score_leads({"A": {"gates": False, "diff": 1}, "B": {"gates": True, "diff": 1}},
+                                        None)["gates"], "B")
+
+    def test_report_counts_near_ties_and_agreement_with_the_score(self):
+        pairs = [closed("P1", True, True, "SOLO"), closed("P1", True, True, "tie"), closed("P1", True, True, "SOLO")]
+        pairs[0]["judgment"].update(margin="near", followed_score=True)
+        pairs[1]["judgment"].update(margin="near", followed_score=False)
+        self.assertEqual(df.margin_lines(pairs)[2],
+                         "- P1: 2 near tie(s) of 3 pair(s); followed the score in 1 of 2")
+        self.assertEqual(df.margin_lines([closed("P1", True, True, "tie")]), [])
 
     def test_report_refused_while_the_window_is_open(self):
         today = datetime.date(2026, 12, 20)

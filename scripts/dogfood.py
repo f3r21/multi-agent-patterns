@@ -2,9 +2,13 @@
 """Run the pre-registered dogfooding protocol (docs/milestones/dogfooding.md).
 
     dogfood.py start  --repo PATH --pattern P1 --task "..." [--reason "..."] [--test-cmd "..."] [--replay SHA]
-                      [--setup "..."] [--branch NAME] [--mcp approve|deny] [--checkable-here y|n] [--no-launch]
+                      [--setup "..."] [--branch NAME] [--mcp approve|deny] [--checkable-here y|n]
+                      [--oracle DIR --oracle-cmd "..."] [--mutation-cmd "..."] [--no-launch]
+    dogfood.py oracle PAIR_ID DIR --oracle-cmd "..."
+    dogfood.py score  PAIR_ID [--adapter A=DIR B=DIR] [--oracle-check "..."]
     dogfood.py blind  PAIR_ID [--no-push] [--a-output FILE --b-output FILE]
     dogfood.py judge  PAIR_ID --correct-a y|n --correct-b y|n --better A|B|tie --why "..." [--real N --false N]
+                      [--followed-score y|n] [--margin near|clear]
                       [--tag robustness=A ...] [--salvage "..." ...] [--criteria A=1101 B=1111]
     dogfood.py findings PAIR_ID [--real N ... --false N ...] [--real-count N --false-count N]
     dogfood.py close  PAIR_ID [--keep A|B|none] [--not-counted "plugin bug: ..."]
@@ -23,7 +27,9 @@ named commit, pushes both branches to the repository's origin, prints GitHub com
 task's numbered criteria, and records each arm's cost (tokens, wall time, sessions, pattern runs), shown only after
 `judge`. Until `judge`, do not open `claude logs`, attach to an arm, or read its transcript or `.team/`: they show
 which arm ran the pattern (`claude agents`' status list is fine). After `judge`, `findings` marks each of the
-pattern's verifier findings real or false. The winning branch becomes the real pull request (renamed to --branch at `close`, when given) and `close`
+pattern's verifier findings real or false. From scoring version 1 on, `score` runs between `blind` and `judge`:
+gates, a blind oracle, mutation testing on the diff, diff size; the first step that separates the arms leads,
+shown as A/B. The winning branch becomes the real pull request (renamed to --branch at `close`, when given) and `close`
 deletes the other branch and both clones. P5 (review) is
 compared to native /code-review: both review the same commit, their outputs are saved to files and passed to
 `blind`, and nothing is pushed.
@@ -32,6 +38,7 @@ The log lives outside this public repository ($DOGFOOD_DIR, default ~/dogfood/lo
 come from private repos. Only `report`'s aggregate table is meant to be committed."""
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import random
@@ -72,6 +79,14 @@ HARNESS_NOTE = ("Harness note: you run unattended, so finish without waiting for
 # Printed by start and blind: what unblinds a pair before judge (amendment of 2026-12-12, after pair d7469e6).
 BLINDING = ("Until you judge, do not open `claude logs`, attach to an arm, or read its transcript or .team/: they show "
             "which arm ran the pattern. `claude agents`' status list is fine.")
+# Mechanical score shown before judge (amendment of 2026-12-13, after pair 1e8cc04). A pair started with it records
+# `scoring`; judge then needs the score, --followed-score and --margin.
+SCORING = 1
+SCORE_STEPS = ("gates", "oracle", "mutation", "diff")
+DIFF_MARGIN = 0.10  # the smaller diff leads only when it is at least this much smaller
+MARGINS = ("near", "clear")
+# Run in each arm's tree with $BASE set; cargo-mutants writes mutants.out/{caught,missed}.txt, read afterwards.
+CARGO_MUTANTS = 'git diff "$BASE" HEAD > .dogfood-diff && cargo mutants --in-diff .dogfood-diff'
 # Why one arm was better, as `judge --tag NAME=A|B`: a fixed vocabulary, so pairs can be counted per pattern.
 TAGS = ("robustness", "edge-cases", "structure", "tests", "ux", "scope")
 USAGE = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
@@ -372,13 +387,19 @@ def describe_cost(arm, c):
 # --- commands -------------------------------------------------------------------------------------------------
 
 def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None, pr_branch=None, mcp="approve",
-          checkable_here=None):
+          checkable_here=None, oracle=None, oracle_cmd=None, mutation_cmd=None):
     if pattern not in COMMANDS:
         raise Error("pattern must be one of {}".format(", ".join(COMMANDS)))
     if mcp not in ("approve", "deny"):
         raise Error("--mcp takes approve or deny")
     if checkable_here not in (None, "y", "n"):
         raise Error("--checkable-here takes y or n")
+    if oracle and pattern == "P5":
+        raise Error("P5 pairs compare reviews: they take no oracle")
+    if bool(oracle) != bool(oracle_cmd):
+        raise Error("--oracle and --oracle-cmd go together")
+    if oracle and not (os.path.isdir(oracle) and _files(oracle)):
+        raise Error("--oracle {} is missing or empty".format(oracle))
     if pr_branch and subprocess.run(["git", "check-ref-format", "--branch", pr_branch],
                                     capture_output=True).returncode != 0:
         raise Error("--branch {!r} is not a valid branch name".format(pr_branch))
@@ -404,6 +425,8 @@ def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None
             "harness": HARNESS, "mcp": {"servers": servers, "answer": mcp}, "pr_branch": pr_branch,
             "criteria": parse_criteria(task),
             "checkable_here": None if checkable_here is None else checkable_here == "y"}
+    if pattern != "P5":
+        pair.update({"scoring": SCORING, "mutation_cmd": mutation_cmd})
     try:
         for label, _, clone in arms(pair):
             res = subprocess.run(["git", "clone", "-q", "--no-checkout", repo, clone], capture_output=True, text=True)
@@ -419,6 +442,38 @@ def start(repo, pattern, task, reason="", test_cmd=None, replay=None, setup=None
     except Error:
         discard(pair)  # a pair that could not be set up leaves no clones behind
         raise
+    save(pair)
+    if oracle:
+        set_oracle(pair, oracle, oracle_cmd)
+    return pair
+
+
+def _files(folder):
+    return sorted(os.path.relpath(os.path.join(d, n), folder) for d, _, names in os.walk(folder) for n in names)
+
+
+def set_oracle(pair, src, cmd):
+    """Freeze the oracle (tests written from the task text only) in the pair's log folder before blind, so it cannot
+    have been fitted to either arm's result."""
+    if pair["status"] != "running":
+        raise Error("pair {} is {}: the oracle is fixed before blind, while the arms cannot have been seen".format(
+            pair["id"], pair["status"]))
+    if pair["pattern"] == "P5":
+        raise Error("P5 pairs compare reviews: they take no oracle")
+    if not os.path.isdir(src) or not _files(src):
+        raise Error("oracle folder {} is missing or empty".format(src))
+    if not cmd:
+        raise Error("give the command that runs the oracle (--oracle-cmd)")
+    dest = os.path.join(os.path.dirname(pair_path(pair["id"])), "oracle")
+    if os.path.exists(dest):
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest)
+    digest = hashlib.sha256()
+    for rel in _files(dest):
+        digest.update(rel.encode())
+        with open(os.path.join(dest, rel), "rb") as f:
+            digest.update(f.read())
+    pair["oracle"] = {"files": _files(dest), "sha256": digest.hexdigest(), "cmd": cmd, "at": now()}
     save(pair)
     return pair
 
@@ -513,6 +568,137 @@ def blind(pair_id, a_output=None, b_output=None, push=True):
     return pair, folder
 
 
+def _lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, errors="replace") as f:
+        return [line.strip() for line in f if line.strip()]
+
+
+def run_mutation(pair, tree):
+    """{"caught": n, "missed": [...]} from mutation testing on the arm's diff, or None when there is no command."""
+    cmd = pair.get("mutation_cmd") or (CARGO_MUTANTS if os.path.exists(os.path.join(tree, "Cargo.toml")) else None)
+    if not cmd:
+        return None
+    res = subprocess.run(cmd, shell=True, cwd=tree, capture_output=True, text=True,
+                         env=dict(os.environ, BASE=pair["base"]))
+    out = os.path.join(tree, "mutants.out")
+    if os.path.isdir(out):
+        return {"caught": len(_lines(os.path.join(out, "caught.txt"))),
+                "missed": _lines(os.path.join(out, "missed.txt"))}
+    last = [line for line in res.stdout.splitlines() if line.strip()][-1:]
+    try:
+        data = json.loads(last[0])
+        return {"caught": int(data["caught"]), "missed": [str(m) for m in data["missed"]]}
+    except (IndexError, ValueError, KeyError, TypeError):
+        raise Error('mutation command left no mutants.out and printed no JSON last line {{"caught": N, "missed": '
+                    '[...]}} (exit {}): {}'.format(res.returncode, (res.stdout + res.stderr)[-500:]))
+
+
+def mutant_key(m):
+    """A mutant without its line and column, so the same mutation in both arms matches (usually moved code)."""
+    return re.sub(r":\d+(:\d+)?", "", m)
+
+
+def diff_size(clone, base):
+    total = 0
+    for line in git(clone, "diff", "--numstat", base, "HEAD").splitlines():
+        added, removed = line.split("\t")[:2]
+        total += (int(added) if added.isdigit() else 0) + (int(removed) if removed.isdigit() else 0)
+    return total
+
+
+def _lead(a, b, better):
+    """The label that leads on one step; None when the step does not separate A and B or is missing."""
+    if a is None or b is None or a == b:
+        return None
+    return "A" if better(a, b) else "B"
+
+
+def score_leads(rows, shared):
+    passes = lambda a, b: a and not b  # noqa: E731
+    da, db = rows["A"]["diff"], rows["B"]["diff"]
+    own = {lb: len(rows[lb]["mutation"]["own_missed"]) if shared is not None else None for lb in "AB"}
+    return {
+        "gates": _lead(rows["A"]["gates"], rows["B"]["gates"], passes),
+        "oracle": _lead(rows["A"].get("oracle"), rows["B"].get("oracle"), passes),
+        "mutation": _lead(own["A"], own["B"], lambda a, b: a < b),
+        "diff": _lead(da, db, lambda a, b: a < b) if abs(da - db) >= DIFF_MARGIN * max(da, db, 1) else None,
+    }
+
+
+def score(pair_id, adapters=None, oracle_check=None):
+    """Pre-registered mechanical score, shown as A/B before judge: the first step that separates the arms leads."""
+    pair = load(pair_id)
+    if not pair.get("scoring"):
+        raise Error("pair {} started before the score step: judge it as before".format(pair_id))
+    if pair["status"] != "blinded":
+        raise Error("pair {} is {}: score runs after blind and before judge".format(pair_id, pair["status"]))
+    adapters = adapters or {}
+    oracle = pair.get("oracle")
+    oracle_dir = os.path.join(os.path.dirname(pair_path(pair_id)), "oracle")
+    rows = {}
+    for label, arm, clone in arms(pair):
+        tests = (pair.get("tests") or {}).get(arm)
+        row = {"gates": None if tests is None else tests["exit"] == 0, "diff": diff_size(clone, pair["base"])}
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = os.path.join(tmp, "tree")
+            git(clone, "worktree", "add", "-q", "--detach", tree, "HEAD")
+            try:
+                row["mutation"] = run_mutation(pair, tree)  # the arm's own tests, before the oracle is copied in
+                if oracle:
+                    shutil.copytree(oracle_dir, tree, dirs_exist_ok=True)
+                    if adapters.get(label):
+                        row["adapter_lines"] = sum(len(_lines(os.path.join(adapters[label], f)))
+                                                   for f in _files(adapters[label]))
+                        shutil.copytree(adapters[label], tree, dirs_exist_ok=True)
+                    res = subprocess.run(oracle["cmd"], shell=True, cwd=tree, capture_output=True, text=True)
+                    row["oracle"] = res.returncode == 0
+                    row["oracle_tail"] = (res.stdout + res.stderr)[-1000:]
+            finally:
+                git(clone, "worktree", "remove", "--force", tree)
+        rows[label] = row
+    shared = None
+    if rows["A"].get("mutation") and rows["B"].get("mutation"):
+        keys = {lb: {mutant_key(m) for m in rows[lb]["mutation"]["missed"]} for lb in "AB"}
+        shared = sorted(keys["A"] & keys["B"])
+        for lb in "AB":
+            rows[lb]["mutation"]["own_missed"] = [m for m in rows[lb]["mutation"]["missed"]
+                                                  if mutant_key(m) not in shared]
+    leads = score_leads(rows, shared)
+    decided = next((step for step in SCORE_STEPS if leads[step]), None)
+    pair["score"] = {"scoring": pair["scoring"], "rows": rows, "shared_missed": shared, "leads": leads,
+                     "decided_by": decided, "leader": leads[decided] if decided else "tie",
+                     "oracle_check": oracle_check, "at": now()}
+    save(pair)
+    return pair
+
+
+def score_table(sc):
+    rows = sc["rows"]
+    lines = ["| Step | A | B | Leads |", "|---|---|---|---|"]
+    for step in SCORE_STEPS:
+        vals = []
+        for lb in "AB":
+            v = rows[lb].get(step)
+            if step == "mutation":
+                vals.append("-" if not v else "{} missed ({} not shared), {} caught".format(
+                    len(v["missed"]), len(v.get("own_missed", v["missed"])), v["caught"]))
+            elif step == "diff":
+                vals.append("{} lines".format(v))
+            else:
+                vals.append("-" if v is None else "pass" if v else "fail")
+        lines.append("| {} | {} | {} | {} |".format(step, vals[0], vals[1], sc["leads"][step] or "-"))
+    lines += ["", "Leader: {}".format("{} (decided by {})".format(sc["leader"], sc["decided_by"])
+                                      if sc["decided_by"] else "none, no step separates A and B")]
+    if sc.get("shared_missed"):
+        lines.append("Mutants missed by both, left out: {}".format(len(sc["shared_missed"])))
+    for lb in "AB":
+        if rows[lb].get("adapter_lines") is not None:
+            lines.append("Oracle adapter {}: {} lines".format(lb, rows[lb]["adapter_lines"]))
+    return "\n".join(lines)
+
+
 def parse_tags(tags, arm_of):
     """["robustness=A", ...] -> {"robustness": "SOLO", ...}"""
     out = {}
@@ -559,13 +745,23 @@ def parse_marks(marks, arm_of, criteria):
     return out
 
 
-def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None, tags=None, salvage=None, criteria=None):
+def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None, tags=None, salvage=None, criteria=None,
+          followed_score=None, margin=None):
     pair = load(pair_id)
     if pair["status"] != "blinded":
         raise Error("pair {} is {}: run blind first, and judge only once".format(pair_id, pair["status"]))
     yn = {"y": True, "n": False}
     if correct_a not in yn or correct_b not in yn or better not in ("A", "B", "tie"):
         raise Error("--correct-a/--correct-b take y or n; --better takes A, B or tie")
+    if margin not in (None,) + MARGINS:
+        raise Error("--margin takes near or clear")
+    if pair.get("scoring"):
+        if not pair.get("score"):
+            raise Error("run dogfood.py score {} first: this pair is judged with the score in view".format(pair_id))
+        if followed_score not in yn or margin is None:
+            raise Error("this pair has a score: pass --followed-score y|n and --margin near|clear")
+    elif followed_score is not None:
+        raise Error("--followed-score is for pairs with a score")
     a, b = pair["order"]
     arm_of = {"A": a, "B": b}
     pair["judgment"] = {"correct": {a: yn[correct_a], b: yn[correct_b]},
@@ -574,7 +770,11 @@ def judge(pair_id, correct_a, correct_b, better, why, real=None, false=None, tag
         pair["judgment"]["findings"] = {"real": real or 0, "false": false or 0}
     extra = {"tags": parse_tags(tags, arm_of), "salvage": parse_salvage(salvage, arm_of, better),
              "criteria": parse_marks(criteria, arm_of, pair.get("criteria"))}
-    pair["judgment"].update({k: v for k, v in extra.items() if v})
+    if margin:
+        extra["margin"] = margin
+    if followed_score is not None:
+        extra["followed_score"] = yn[followed_score]
+    pair["judgment"].update({k: v for k, v in extra.items() if v is not None and v != {} and v != []})
     pair["status"] = "judged"
     save(pair)
     return pair
@@ -756,6 +956,19 @@ def checkable_lines(pairs):
     return (["", "Criterion not checkable where the arms ran (included above):"] + out) if out else []
 
 
+def margin_lines(pairs):
+    """Near ties and agreement with the score, per pattern (amendment of 2026-12-13)."""
+    out = []
+    for k in COMMANDS:
+        js = [p["judgment"] for p in pairs if p["pattern"] == k and p["status"] == "closed"]
+        near = sum(1 for j in js if j.get("margin") == "near")
+        scored = [j for j in js if "followed_score" in j]
+        if near or scored:
+            out.append("- {}: {} near tie(s) of {} pair(s); followed the score in {} of {}".format(
+                k, near, len(js), sum(1 for j in scored if j["followed_score"]), len(scored)))
+    return (["", "Margins and the mechanical score:"] + out) if out else []
+
+
 def report(force=False):
     pairs = all_pairs()
     if not window_closed(pairs) and not force:
@@ -770,7 +983,7 @@ def report(force=False):
         lines += ["", "Reasons (judge tags, favouring PATTERN / SOLO):"]
         lines += ["- {}: {}".format(r["pattern"], ", ".join("{} {}/{}".format(t, n["PATTERN"], n["SOLO"])
                                                          for t, n in sorted(r["reasons"].items()))) for r in tagged]
-    lines += findings_lines(pairs) + checkable_lines(pairs)
+    lines += findings_lines(pairs) + checkable_lines(pairs) + margin_lines(pairs)
     skipped = sum(1 for p in pairs if p["status"] == "not-counted")
     return "\n".join(lines) + "\n\nNot counted (plugin bugs): {}\n".format(skipped)
 
@@ -793,7 +1006,19 @@ def main(argv=None):
                    help="answer for both arms to the repository's .mcp.json servers (default approve)")
     s.add_argument("--checkable-here", choices=["y", "n"],
                    help="can the task's acceptance be checked where the arms run (no GPU, no window server...)")
+    s.add_argument("--oracle", help="folder of tests written from the task text only, frozen now")
+    s.add_argument("--oracle-cmd", help="command that runs the oracle in an arm's tree (exit 0 = passes)")
+    s.add_argument("--mutation-cmd", help="mutation testing on the arm's diff ($BASE is set); default for Cargo: "
+                   + CARGO_MUTANTS)
     s.add_argument("--no-launch", action="store_true", help="print the two commands instead of launching them")
+    o = sub.add_parser("oracle", help="freeze the oracle of a running pair (before blind)")
+    o.add_argument("pair_id")
+    o.add_argument("folder")
+    o.add_argument("--oracle-cmd", required=True)
+    sc = sub.add_parser("score", help="after blind, before judge: the mechanical score as A/B")
+    sc.add_argument("pair_id")
+    sc.add_argument("--adapter", action="append", help="LABEL=DIR: thin per-arm glue copied in with the oracle")
+    sc.add_argument("--oracle-check", help="how the oracle itself was checked (e.g. a wrong formula fails 29/60)")
     b = sub.add_parser("blind")
     b.add_argument("pair_id")
     b.add_argument("--no-push", action="store_true", help="keep both branches local")
@@ -810,6 +1035,8 @@ def main(argv=None):
     j.add_argument("--tag", action="append", help="why one arm was better: NAME=A|B, NAME one of " + ", ".join(TAGS))
     j.add_argument("--salvage", action="append",
                    help="an idea from the losing arm worth a follow-up (\"A: ...\" or \"B: ...\" names the arm)")
+    j.add_argument("--followed-score", choices=["y", "n"], help="did --better follow the score's leader")
+    j.add_argument("--margin", choices=list(MARGINS), help="near tie or clear difference")
     j.add_argument("--criteria", nargs="+", help="per-criterion marks from blind's checklist: A=1101 B=1111")
     fi = sub.add_parser("findings", help="after judge: list the pattern's verifier findings, or mark them")
     fi.add_argument("pair_id")
@@ -830,7 +1057,7 @@ def main(argv=None):
     try:
         if a.cmd == "start":
             pair = start(a.repo, a.pattern, a.task, a.reason, a.test_cmd, a.replay, a.setup, a.branch, a.mcp,
-                         a.checkable_here)
+                         a.checkable_here, a.oracle, a.oracle_cmd, a.mutation_cmd)
             print("Pair {} started at {} in {}.".format(pair["id"], pair["base"][:7], pair["work"]))
             if pair["mcp"]["servers"]:
                 print("MCP servers in .mcp.json, {} for both arms: {}".format(
@@ -860,6 +1087,9 @@ def main(argv=None):
             for label, link in sorted((pair.get("links") or {}).items()):
                 print("{}: {}".format(label, link))
             print(BLINDING)
+            if pair.get("scoring"):
+                print("First the mechanical score: dogfood.py score {}{}".format(
+                    a.pair_id, "" if pair.get("oracle") else "   (no oracle frozen: that step is left out)"))
             print("Compare A and B ({0}/A.txt and {0}/B.txt hold the same diffs), then:\n  dogfood.py judge {1} "
                   "--correct-a y|n --correct-b y|n --better A|B|tie --why \"...\"".format(folder, a.pair_id))
             if pair["pattern"] == "P5":
@@ -875,7 +1105,7 @@ def main(argv=None):
                 ", ".join(TAGS)))
         elif a.cmd == "judge":
             pair = judge(a.pair_id, a.correct_a, a.correct_b, a.better, a.why, a.real, a.false, a.tag, a.salvage,
-                         a.criteria)
+                         a.criteria, a.followed_score, a.margin)
             print("Recorded. A was {}, B was {}.".format(*pair["order"]))
             for arm, t in (pair.get("tests") or {}).items():
                 if t:
@@ -905,6 +1135,20 @@ def main(argv=None):
                 print("Tie: pick the branch to keep with close --keep A|B (or none).")
             if not (pair.get("pr_branch") and win and pair["pattern"] != "P5"):
                 print("Close it with: dogfood.py close {} (deletes the other branch and the clones)".format(a.pair_id))
+        elif a.cmd == "oracle":
+            pair = set_oracle(load(a.pair_id), a.folder, a.oracle_cmd)
+            print("Oracle frozen: {} file(s), sha256 {}.".format(len(pair["oracle"]["files"]),
+                                                                pair["oracle"]["sha256"][:12]))
+        elif a.cmd == "score":
+            adapters = {}
+            for item in a.adapter or []:
+                label, _, folder = item.partition("=")
+                if label not in ("A", "B") or not os.path.isdir(folder):
+                    raise Error("--adapter takes A=DIR or B=DIR with an existing folder")
+                adapters[label] = folder
+            pair = score(a.pair_id, adapters, a.oracle_check)
+            print(score_table(pair["score"]))
+            print("\nNow judge, with --followed-score y|n and --margin near|clear.")
         elif a.cmd == "findings":
             pair, items = mark_findings(a.pair_id, a.real, a.false, a.real_count, a.false_count)
             if pair.get("verifier_findings") and (a.real or a.false or a.real_count is not None
